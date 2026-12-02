@@ -1,12 +1,13 @@
 # Launch from any working directory: julia /path/to/GaramonBench/scripts/bench.jl
 if "--help" in ARGS
-    println("Usage: julia scripts/bench.jl [--preflight|--refresh-article] [--ids=17,18] [--output=PATH] [--allow-source-changes] [--gpu=auto|required|off] [--no-progress] [--skip-initial-article-refresh]")
+    println("Usage: julia scripts/bench.jl [--preflight|--refresh-article] [--ids=17,18] [--exclude-ids=38] [--output=PATH] [--allow-source-changes] [--gpu=auto|required|off] [--no-progress] [--skip-initial-article-refresh]")
     println("The default runs the dedicated-machine technique campaign. Repeat the same options to resume.")
     exit()
 end
 
 function options(args)
     ids=String[]
+    exclude_ids=String[]
     output=nothing
     gpu=:auto
     phase=:benchmark
@@ -26,6 +27,8 @@ function options(args)
             refresh_article_on_resume=false
         elseif startswith(arg,"--ids=")
             ids=split(arg[7:end],',')
+        elseif startswith(arg,"--exclude-ids=")
+            exclude_ids=split(arg[length("--exclude-ids=")+1:end],',')
         elseif startswith(arg,"--output=")
             output=expanduser(arg[10:end])
         elseif startswith(arg,"--gpu=")
@@ -35,7 +38,7 @@ function options(args)
             error("Unknown option: "*arg*"; use --help")
         end
     end
-    (;ids,output,gpu,phase,allow_source_changes,show_progress,refresh_article_on_resume)
+    (;ids,exclude_ids,output,gpu,phase,allow_source_changes,show_progress,refresh_article_on_resume)
 end
 settings=options(ARGS)
 
@@ -65,7 +68,7 @@ if settings.phase==:refresh_article
             ". Earlier unverified curves were excluded; these techniques remain in the campaign.")
     end
 else
-    run_technique_campaign(destination;ids=settings.ids,gpu=settings.gpu,
+    run_technique_campaign(destination;ids=settings.ids,exclude_ids=settings.exclude_ids,gpu=settings.gpu,
         phase=settings.phase,allow_source_changes=settings.allow_source_changes,
         show_progress=settings.show_progress,
         refresh_article_on_resume=settings.refresh_article_on_resume)

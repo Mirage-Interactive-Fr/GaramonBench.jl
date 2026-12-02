@@ -65,6 +65,18 @@ an unfinished case is retried. Do not delete the archive. `--ids=17` limits
 a run to that technique; omit it to continue the full campaign. Ctrl-C retains
 validated work, and repeating the same command resumes it.
 
+To continue the campaign while technique 38 is deferred, run from the project root:
+
+~~~sh
+julia scripts/bench.jl --allow-source-changes --exclude-ids=38
+~~~
+
+The exclusion applies to this launch's preflight and measurement workers,
+including the requeue of resource-excluded cases. The article can still use
+technique 38's validated measurements. The launch report records
+`excluded_ids = ["38"]`. Omit `--exclude-ids` on a later launch to include it
+again. Several IDs can be listed with commas.
+
 ### Memory-limited cases and terminated workers
 
 To install updates and restart from zero, first stop the previous campaign.

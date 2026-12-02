@@ -219,7 +219,7 @@ old validated cases keep their original revision and new cases record theirs.
 function bench(; output::Union{Nothing,AbstractString}=nothing,
     isolated::Bool=false,cleanup::Symbol=:keep,
     show_progress::Bool=true,campaign::Symbol=:external,
-    ids=String[],gpu::Symbol=:auto,article_every_cases::Int=0,
+    ids=String[],exclude_ids=String[],gpu::Symbol=:auto,article_every_cases::Int=0,
     allow_source_changes::Bool=false)
     campaign in (:external,:techniques) || throw(ArgumentError("campaign must be :external or :techniques"))
     if campaign==:techniques
@@ -227,7 +227,7 @@ function bench(; output::Union{Nothing,AbstractString}=nothing,
         cleanup==:keep || throw(ArgumentError("technique campaigns currently retain their auditable raw archives"))
         destination=isnothing(output) ? DrWatson.datadir(joinpath(dirname(@__DIR__),
             "data","garamonbench","techniques-dedicated-001")) : abspath(expanduser(output))
-        return run_technique_campaign(destination;ids,gpu,show_progress,article_every_cases,allow_source_changes)
+        return run_technique_campaign(destination;ids,exclude_ids,gpu,show_progress,article_every_cases,allow_source_changes)
     end
     cleanup in (:keep,:temporary,:paper) ||
         throw(ArgumentError("cleanup must be :keep, :temporary, or :paper"))
@@ -338,12 +338,17 @@ end
 """Plan native environments and thread counts without running or saving anything.
 The controller may use `-t auto`; measurements use their declared protocol.
 """
-function technique_launch_plan(;ids=String[],gpu::Symbol=:auto)
+function technique_launch_plan(;ids=String[],exclude_ids=String[],gpu::Symbol=:auto)
     gpu in (:auto,:required,:off) || throw(ArgumentError("gpu must be :auto, :required or :off"))
     rows=technique_smoke_plan()
     requested=Set(ids)
-    isempty(requested) || issubset(requested,Set(r["id"] for r in rows)) || error("unknown technique ID")
+    excluded=Set(exclude_ids)
+    available=Set(r["id"] for r in rows)
+    issubset(requested,available) || error("unknown technique ID")
+    issubset(excluded,available) || error("unknown excluded technique ID")
     selected=isempty(requested) ? rows : filter(r->r["id"] in requested,rows)
+    filter!(row->row["id"] ∉ excluded,selected)
+    isempty(selected) && throw(ArgumentError("no techniques selected after exclusions"))
     groups=Dict{Tuple{String,Int},Vector{String}}()
     sort!(selected;by=row->row["id"] in ("E3","C3","K4") ? 0 : 1)
     for row in selected
@@ -626,17 +631,19 @@ thread selection. Ctrl-C retains validated cases; repeat the same output path
 to resume. `phase=:preflight` performs no timings; `:profiles` adds bounded
 PerfChecker captures; `:benchmark` prepares and runs dedicated-machine grids.
 """
-function run_technique_campaign(output;ids=String[],gpu::Symbol=:auto,
+function run_technique_campaign(output;ids=String[],exclude_ids=String[],gpu::Symbol=:auto,
         phase::Symbol=:benchmark,show_progress::Bool=true,
         article_every_cases::Int=0,allow_source_changes::Bool=false,
         refresh_article_on_resume::Bool=true)
     phase in (:preflight,:profiles,:benchmark) || throw(ArgumentError("invalid campaign phase"))
     article_every_cases>=0 || throw(ArgumentError("article_every_cases must be nonnegative"))
     VERSION>=v"1.13" || error("Julia 1.13 or later is required")
-    groups=technique_launch_plan(;ids,gpu)
+    groups=technique_launch_plan(;ids,exclude_ids,gpu)
     destination=_prepare_bench_output(output)
     _resume_lock(destination) do
         julia=joinpath(Sys.BINDIR,Base.julia_exename())
+        isempty(exclude_ids) || println("Techniques excluded from this launch: ",
+            join(sort!(unique(exclude_ids)),", "))
         # Instantiate every selected environment before measurements, so a
         # later GPU setup cannot change the source fingerprint of a CPU run.
         for project in unique(g.project for g in groups)
@@ -668,6 +675,7 @@ function run_technique_campaign(output;ids=String[],gpu::Symbol=:auto,
         report=joinpath(destination,"launch-progress.toml")
         function save(status)
             _resume_write(report,Dict("status"=>status,"phase"=>string(phase),
+                "excluded_ids"=>sort!(unique(exclude_ids)),
                 "gpu_status"=>gpu_status,"controller_threads"=>Threads.nthreads(),
                 "logical_cpus"=>Sys.CPU_THREADS,"updated_utc"=>string(now(UTC)),
                 "groups"=>records))
