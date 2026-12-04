@@ -500,7 +500,13 @@ function _run_native_stage(command,output,phase,id;terminal=stdout,log_limit=64<
 end
 
 function _native_stage_failure(result,phase,id;allow_source_changes=false)
-    excerpt=join(last(split(result.tail,'\n'),40),'\n')
+    lines=split(result.tail,'\n')
+    excerpt=join(last(lines,40),'\n')
+    cmake_error=findfirst(line->startswith(line,"CMake Error"),lines)
+    if !isnothing(cmake_error) && cmake_error<=length(lines)-40
+        cmake_end=min(cmake_error+9,length(lines)-40)
+        excerpt=join(lines[cmake_error:cmake_end],'\n')*"\n\n"*excerpt
+    end
     "Native "*string(phase)*" stage failed for technique "*id*
         " (exit "*string(result.exitcode)*", signal "*string(result.termsignal)*"). allow_source_changes="*
         string(allow_source_changes)*".\n"*excerpt*"\nChild log: "*result.logfile*
@@ -671,7 +677,7 @@ function run_technique_campaign(output;ids=String[],exclude_ids=String[],gpu::Sy
         end
         records=Dict{String,Any}[]
         blocked=Dict{String,String}()
-        continue_without_e3=sum(length(group.ids) for group in groups)>1
+        multiple_techniques=sum(length(group.ids) for group in groups)>1
         stages=phase==:preflight ? [:preflight] : [:preflight,phase]
         report=joinpath(destination,"launch-progress.toml")
         function save(status)
@@ -722,9 +728,9 @@ function run_technique_campaign(output;ids=String[],exclude_ids=String[],gpu::Sy
                         "threads"=>native.threads,"ids"=>native.ids,"status"=>"failed",
                         "exit_code"=>result.exitcode,"child_log"=>result.logfile,
                         "failure"=>failure))
-                    if id=="E3" && continue_without_e3 && stage in (:preflight,:benchmark)
+                    if id in ("E3","C3") && multiple_techniques && stage in (:preflight,:benchmark)
                         stage==:preflight && (blocked[id]=failure)
-                        @warn "E3 failed; continuing the other techniques" stage log=result.logfile
+                        @warn "Library comparison failed; continuing the other techniques" id stage log=result.logfile
                         save("running")
                         continue
                     end
