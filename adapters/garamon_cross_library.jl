@@ -34,8 +34,11 @@ function gb_cross_vector_generate(case, directory, rng)
 end
 
 function gb_cross_build_command(command,stage)
-    success(addenv(command,GaramonBench.cpp_toolchain_environment()...)) ||
-        error("C++ comparison build failed during "*stage)
+    configured=addenv(command,GaramonBench.cpp_toolchain_environment()...)
+    process=run(pipeline(ignorestatus(configured);stdout,stderr))
+    success(process) ||
+        error("C++ comparison build failed during "*stage*
+            " (exit "*string(process.exitcode)*"). See the compiler output above.")
 end
 
 function gb_generate_cpp_ega3(directory,toolchain)

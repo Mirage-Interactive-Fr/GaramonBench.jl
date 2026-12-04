@@ -670,7 +670,8 @@ function run_technique_campaign(output;ids=String[],exclude_ids=String[],gpu::Sy
             end
         end
         records=Dict{String,Any}[]
-        blocked=Set{String}()
+        blocked=Dict{String,String}()
+        continue_without_e3=sum(length(group.ids) for group in groups)>1
         stages=phase==:preflight ? [:preflight] : [:preflight,phase]
         report=joinpath(destination,"launch-progress.toml")
         function save(status)
@@ -684,9 +685,9 @@ function run_technique_campaign(output;ids=String[],exclude_ids=String[],gpu::Sy
         cpp_cache=phase==:benchmark ? mktempdir(;prefix="garamon-cpp-reference-") : nothing
         try
             for stage in stages, group in groups, id in group.ids
-                if stage!=:preflight && id in blocked
+                if stage!=:preflight && haskey(blocked,id)
                     push!(records,Dict("stage"=>string(stage),"ids"=>[id],
-                        "status"=>"resource_unavailable","failure"=>"Preflight resource failure; route remains unmeasured"))
+                        "status"=>"skipped_after_preflight","failure"=>blocked[id]))
                     save("running")
                     continue
                 end
@@ -706,7 +707,7 @@ function run_technique_campaign(output;ids=String[],exclude_ids=String[],gpu::Sy
                     save("running")
                   end)
                 if result.stage_skipped
-                    stage==:preflight && push!(blocked,id)
+                    stage==:preflight && (blocked[id]=result.resource_reason)
                     push!(records,Dict("stage"=>string(stage),"environment"=>native.environment,
                         "threads"=>native.threads,"ids"=>native.ids,"status"=>"resource_unavailable",
                         "exit_code"=>result.exitcode,"signal"=>result.termsignal,
@@ -716,12 +717,19 @@ function run_technique_campaign(output;ids=String[],exclude_ids=String[],gpu::Sy
                     continue
                 end
                 if result.exitcode!=0
+                    failure=_native_stage_failure(result,stage,id;allow_source_changes)
                     push!(records,Dict("stage"=>string(stage),"environment"=>native.environment,
                         "threads"=>native.threads,"ids"=>native.ids,"status"=>"failed",
                         "exit_code"=>result.exitcode,"child_log"=>result.logfile,
-                        "failure"=>_native_stage_failure(result,stage,id;allow_source_changes)))
+                        "failure"=>failure))
+                    if id=="E3" && continue_without_e3 && stage in (:preflight,:benchmark)
+                        stage==:preflight && (blocked[id]=failure)
+                        @warn "E3 failed; continuing the other techniques" stage log=result.logfile
+                        save("running")
+                        continue
+                    end
                     save("failed")
-                    error(_native_stage_failure(result,stage,id;allow_source_changes))
+                    error(failure)
                 end
                 push!(records,Dict("stage"=>string(stage),"environment"=>native.environment,
                     "threads"=>native.threads,"ids"=>native.ids,"status"=>"complete",
@@ -733,7 +741,10 @@ function run_technique_campaign(output;ids=String[],exclude_ids=String[],gpu::Sy
                 completed_report=TOML.parsefile(joinpath(destination,"benchmark","bench-progress.toml"))
                 budget_skipped|=any(r->r["status"]=="complete_with_budget_skips",completed_report["technique"])
             end
-            save(budget_skipped ? "complete_with_budget_skips" : gpu_status=="unavailable" ? "complete_gpu_skipped" : "complete")
+            stage_failed=any(r->r["status"]=="failed",records)
+            save(stage_failed ? "complete_with_stage_failures" :
+                budget_skipped ? "complete_with_budget_skips" :
+                gpu_status=="unavailable" ? "complete_gpu_skipped" : "complete")
         catch exception
             save(exception isa InterruptException ? "interrupted" : "failed")
             rethrow()
