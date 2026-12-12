@@ -1,6 +1,6 @@
 # Launch from any working directory: julia /path/to/GaramonBench/scripts/bench.jl
 if "--help" in ARGS
-    println("Usage: julia scripts/bench.jl [--preflight|--refresh-article] [--ids=17,18] [--exclude-ids=38] [--output=PATH] [--allow-source-changes] [--gpu=auto|required|off] [--no-progress] [--skip-initial-article-refresh]")
+    println("Usage: julia scripts/bench.jl [--preflight|--refresh-article|--progressive] [--ids=17,18] [--exclude-ids=38] [--output=PATH] [--allow-source-changes] [--gpu=auto|required|off] [--no-progress] [--skip-initial-article-refresh]")
     println("The default runs the dedicated-machine technique campaign. Repeat the same options to resume.")
     exit()
 end
@@ -19,6 +19,8 @@ function options(args)
             phase=:preflight
         elseif arg=="--refresh-article"
             phase=:refresh_article
+        elseif arg=="--progressive"
+            phase=:progressive
         elseif arg=="--allow-source-changes"
             allow_source_changes=true
         elseif arg=="--no-progress"
@@ -58,7 +60,7 @@ destination=isnothing(settings.output) ? DrWatson.datadir("garamonbench","techni
 println("Project: ",Base.active_project())
 println("Campaign: ",abspath(destination))
 if settings.phase==:refresh_article
-    result=refresh_technique_article(destination;ids=settings.ids)
+    result=refresh_technique_article(destination;ids=settings.ids,exclude_ids=settings.exclude_ids)
     println("Article: ",result.article_pdf,
         "; measured figures rebuilt: ",length(result.figures))
     println("Rebuilt technique IDs: ",join(sort!(getproperty.(result.figures,:id)),", "))
@@ -67,6 +69,10 @@ if settings.phase==:refresh_article
             join(sort!(getproperty.(result.pending_measurements,:id)),", "),
             ". Earlier unverified curves were excluded; these techniques remain in the campaign.")
     end
+elseif settings.phase==:progressive
+    isempty(settings.ids) && isempty(settings.exclude_ids) || error("Progressive mode uses the curated campaign")
+    GaramonBench.run_progressive_technique_campaign(destination;
+        gpu=settings.gpu,show_progress=settings.show_progress)
 else
     run_technique_campaign(destination;ids=settings.ids,exclude_ids=settings.exclude_ids,gpu=settings.gpu,
         phase=settings.phase,allow_source_changes=settings.allow_source_changes,

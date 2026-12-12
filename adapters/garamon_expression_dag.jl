@@ -31,7 +31,7 @@ end
 
 function dag16_generate(case, directory, rng)
     n = case["dimension"]
-    n in (3, 4) || error("DAG dimension budget")
+    3<=n<=12 || error("DAG dimension budget")
     structure = case["structure"]
     structure in ("shared", "distinct") || error("DAG structure")
     diagonal = Int64[iseven(i) ? -1 : 2 for i in 1:n]

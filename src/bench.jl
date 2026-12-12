@@ -375,7 +375,7 @@ function _check_native_stage_report(report,ids,phase)
         if !accepted
             push!(problems,"Technique "*id*": "*record["status"]*"; "*
                 get(record,"reason","no reason recorded"))
-        elseif phase=="benchmark" && !(get(record,"article_status","")=="updated" ||
+        elseif phase=="benchmark" && !(get(record,"article_status","") in ("updated","wave_refresh") ||
                 record["status"]=="complete_with_budget_skips" &&
                 get(record,"validated_cases",-1)==0 && get(record,"article_status","")=="budget_skipped_no_measurements")
             @warn "Validated benchmark is complete; article update is pending" id reason=get(record,"article_failure","no successful update recorded")
@@ -387,7 +387,8 @@ function _check_native_stage_report(report,ids,phase)
 end
 
 function _technique_launch_command(group,output,phase,show_progress,article_every_cases,
-                                   allow_source_changes::Bool=false;cpp_cache=nothing)
+                                   allow_source_changes::Bool=false;cpp_cache=nothing,
+                                   dimension=nothing,refinement=false)
     code="""
     using DrWatson
     DrWatson.quickactivate($(repr(group.project)))
@@ -405,6 +406,8 @@ function _technique_launch_command(group,output,phase,show_progress,article_ever
         phase == "profiles" ? run_technique_profiles(preflight, joinpath(output, "profiles"); ids) :
         run_technique_bench(preflight, joinpath(output, "benchmark"); ids,
             show_progress=progress=="true", article_every_cases=parse(Int,every), allow_source_changes,
+            dimension=$(repr(dimension)), refinement=$(repr(refinement)),
+            update_article=$(isnothing(dimension)),
             cpp_reference_cache=get(ENV,"GARAMONBENCH_CPP_REFERENCE_CACHE",nothing))
     records=TOML.parsefile(report)["technique"]
     any(r->r["id"] in ids && r["status"]=="restart_required",records) && exit(75)
@@ -513,8 +516,7 @@ function _native_stage_failure(result,phase,id;allow_source_changes=false)
         "\nValidated cases are retained; repeat the same output to resume."
 end
 
-function _recover_terminated_case!(output,phase,id,result)
-    directory=joinpath(output,string(phase),id)
+function _recover_terminated_case!(output,phase,id,result;directory=joinpath(output,string(phase),id))
     journal=joinpath(directory,"active-case.toml")
     isfile(journal) || return nothing
     _resume_lock(directory) do
@@ -549,14 +551,15 @@ function _recover_terminated_case!(output,phase,id,result)
     end
 end
 
-function _run_native_stage_resumable(command,output,phase,id;on_restart=nothing,terminal=stdout)
+function _run_native_stage_resumable(command,output,phase,id;on_restart=nothing,terminal=stdout,
+        directory=joinpath(output,string(phase),id))
     skipped_before=0
     terminal_before=0
     while true
         result=_run_native_stage(command,output,phase,id;terminal)
         result.termsignal in (2,15) && throw(InterruptException())
         if result.termsignal!=0
-            advanced=phase==:benchmark ? _recover_terminated_case!(output,phase,id,result) : nothing
+            advanced=phase==:benchmark ? _recover_terminated_case!(output,phase,id,result;directory) : nothing
             if phase==:benchmark && !isnothing(advanced) && advanced>terminal_before
                 terminal_before=advanced
                 isnothing(on_restart) || on_restart(result,advanced)

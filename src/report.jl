@@ -229,10 +229,14 @@ function _technique_caption_text(rows,parameters,total;id="")
             (id=="K5" ? " and input support patterns" : "")*
             ", and colors identify dimensions. Points sharing a configuration come from different seeds."
     elseif id=="K6"
+        cpp_count=count(r->!isnothing(_technique_cpp_ratio(r)),rows)
         return coverage*" planned cases have qualified timing data. Panels distinguish the operation "*
             "and the number of requested coefficients. Color identifies the execution route. "*
-            "The same dimension and route can contain several seeds, input supports and batch "*
-            "sizes. The dashed line marks equality with the same-input direct sparse reference."
+            "The same dimension and route can contain several seeds, metric signatures, input supports "*
+            "and batch sizes. The dashed line marks equality with the same-input reference. "*
+            (cpp_count>0 ? "The upper panels use direct sparse Garamon.jl; the lower panels use verified "*
+                "Garamon C++ timings for "*string(cpp_count)*" matched cases." :
+                "The panels use direct sparse Garamon.jl.")
     end
     color_key,marker_key=_technique_plot_axes(rows,parameters)
     cases=[parameters[r.case_id] for r in rows]
@@ -265,7 +269,8 @@ end
 
 function _draw_campaign_extension(cairo,id,rows,parameters,total,destination)
     colors=["#0072B2","#D55E00","#009E73","#88419D","#B58900","#505F6D"]
-    height=id=="K5" ? 1100 : id in ("C3","K6") ? 760 : id=="K4" ? 700 : 525
+    cpp_rows=id=="K6" ? filter(r->!isnothing(_technique_cpp_ratio(r)),rows) : NamedTuple[]
+    height=id=="K5" ? 1100 : !isempty(cpp_rows) ? 1360 : id in ("C3","K6") ? 760 : id=="K4" ? 700 : 525
     figure=cairo.Figure(size=(1200,height),fontsize=20)
     qualified=string(length(rows))*"/"*string(total)*" qualified cases"
     scenario(row)=parameters[row.case_id]["scenario"]
@@ -301,33 +306,36 @@ function _draw_campaign_extension(cairo,id,rows,parameters,total,destination)
             [_CROSS_LIBRARY_LABELS[order[j]] for j in measured],"Library and route";
             framevisible=false)
     elseif id=="K6"
-        lower,upper,_=_technique_ratio_limits(rows)
         routes=("direct","dense","prepared","workspace","dense-workspace","xor")
         markers=[:circle,:rect,:diamond,:utriangle,:dtriangle,:pentagon]
         labels=["Direct sparse","Direct dense","Prepared plan","Sparse workspace",
             "Dense workspace","XOR queries"]
-        for (i,operation) in enumerate(("geometric","left")), (j,q) in enumerate((1,4,16))
-            axis=cairo.Axis(figure[i,j];
+        comparisons=[(rows,:time_ratio,"Julia reference")]
+        isempty(cpp_rows) || push!(comparisons,(cpp_rows,:cpp_time_ratio,"Garamon C++"))
+        for (block,(source,ratio,reference)) in enumerate(comparisons),
+                (i,operation) in enumerate(("geometric","left")), (j,q) in enumerate((1,4,16))
+            lower,upper,_=_technique_ratio_limits((;time_ratio=getproperty(r,ratio)) for r in source)
+            axis=cairo.Axis(figure[2*(block-1)+i,j];
                 title=(operation=="left" ? "Left contraction" : "Geometric product")*
                     " | "*string(q)*" coefficients",
-                xlabel="Algebra dimension",ylabel=j==1 ? "Warm time / reference" : "",
+                xlabel="Algebra dimension",ylabel=j==1 ? "Warm time / "*reference : "",
                 yscale=log10,yticks=_technique_ratio_ticks(lower,upper),xscale=log2,
                 xticks=([6,8,12,16,65,129],["6","8","12","16","65","129"]))
             cairo.hlines!(axis,[1.0];color=:black,linestyle=:dash)
             for (k,route) in enumerate(routes)
-                points=filter(rows) do row
+                points=filter(source) do row
                     p=parameters[row.case_id]
                     p["product_kind"]==operation && p["query_count"]==q && scenario(row)==route
                 end
                 isempty(points) && continue
                 cairo.scatter!(axis,[r.dimension*2^(0.025*(k-3.5)) for r in points],
-                    getproperty.(points,:time_ratio);color=colors[k],marker=markers[k],markersize=7)
+                    getproperty.(points,ratio);color=colors[k],marker=markers[k],markersize=7)
             end
             cairo.xlims!(axis,5,150)
             cairo.ylims!(axis,lower,upper)
         end
         cairo.Label(figure[0,1:3],qualified)
-        cairo.Legend(figure[3,1:3],
+        cairo.Legend(figure[2*length(comparisons)+1,1:3],
             [cairo.MarkerElement(;color=colors[k],marker=markers[k]) for k in eachindex(routes)],
             labels;orientation=:horizontal,framevisible=false)
     else
@@ -336,7 +344,8 @@ function _draw_campaign_extension(cairo,id,rows,parameters,total,destination)
         lower,upper,_=_technique_ratio_limits(rows)
         panels=id=="K5" ? [(h,c) for c in ("broad","localized") for h in (1,16)] :
             [(h,"original") for h in (1,32)]
-        dimensions=id=="K5" ? (4,8,10,12) : (3,5,8)
+        dimensions=id=="K5" ? sort!(unique(r.dimension for r in rows)) : (3,5,8)
+        markers=[:circle,:rect,:diamond,:utriangle,:dtriangle,:pentagon,:cross]
         for (i,(batch,corpus)) in enumerate(panels)
             axis=cairo.Axis(figure[i,1];title=(id=="K5" ? uppercasefirst(corpus)*" | " : "")*
                 "Batch of "*string(batch)*" — "*qualified,
@@ -350,9 +359,10 @@ function _draw_campaign_extension(cairo,id,rows,parameters,total,destination)
             for (j,n) in enumerate(dimensions)
                 points=filter(r->r.dimension==n,panel_rows)
                 isempty(points) && continue
-                x=[findfirst(==(scenario(r)),variants)+0.14*(j-2) for r in points]
+                offset=length(dimensions)>1 ? 0.6*((j-1)/(length(dimensions)-1)-0.5) : 0.0
+                x=[findfirst(==(scenario(r)),variants)+offset for r in points]
                 cairo.scatter!(axis,x,getproperty.(points,:time_ratio);
-                    color=colors[j],marker=[:circle,:rect,:diamond,:utriangle][j],label="n = "*string(n))
+                    color=colors[mod1(j,length(colors))],marker=markers[mod1(j,length(markers))],label="n = "*string(n))
             end
             cairo.xlims!(axis,0.5,length(variants)+0.5)
             cairo.ylims!(axis,lower,upper)
@@ -554,9 +564,8 @@ end
 function _refresh_technique_benchmark_article(row,config,archive;
         processed_root=_article_processed_techniques(),
         figure_root=_article_plotsdir("garamonbench","techniques","qualified"),
-        compile_article::Bool=true)
+        compile_article::Bool=true,additional_archives=String[])
     rows,parameters=_technique_report_rows(row,config,archive)
-    isempty(rows) && return nothing
     manifest=TOML.parsefile(joinpath(archive,"campaign.toml"))
     cases=_technique_archived_cases(config,manifest;archive)
     skipped_ids=_resume_budget_ids(archive,cases,manifest)
@@ -569,6 +578,17 @@ function _refresh_technique_benchmark_article(row,config,archive;
           limit_rss_bytes=get(record,"limit_rss_bytes","unmeasured"),
           signal=get(record,"signal",0),reason=record["reason"])
     end for case in cases if case_id(case) in skipped_ids]
+    for extra in additional_archives
+        extra_config=_technique_archive_config(extra)
+        extra_manifest=TOML.parsefile(joinpath(extra,"campaign.toml"))
+        extra_manifest["machine"]["sha256"]==manifest["machine"]["sha256"] ||
+            error("refinement archive belongs to another machine: "*extra)
+        extra_rows,extra_parameters=_technique_report_rows(row,extra_config,extra)
+        append!(rows,extra_rows)
+        merge!(parameters,extra_parameters)
+        append!(cases,_technique_archived_cases(extra_config,extra_manifest;archive=extra))
+    end
+    isempty(rows) && return nothing
     signature=manifest["run_signature"]
     archive_id=first(bytes2hex(sha256(abspath(archive))),12)
     directory=joinpath(processed_root,row["id"],first(signature,12),archive_id)
@@ -592,7 +612,7 @@ function _refresh_technique_benchmark_article(row,config,archive;
         "execution_signatures"=>sort!(unique(r.execution_signature for r in rows)),
         "campaign_status"=>manifest["status"],"completed_cases"=>length(rows),
         "budget_skipped_cases"=>length(budget_skips),
-        "total_cases"=>length(expand_cases(config)),"summary_sha256"=>_resume_sha(summary),
+        "total_cases"=>length(cases),"summary_sha256"=>_resume_sha(summary),
         "parameters_sha256"=>_resume_sha(joinpath(directory,"case_parameters.toml")),
         "figure_sha256"=>_resume_sha(figure),
         "caption_sha256"=>_resume_sha(caption),
@@ -898,22 +918,32 @@ function refresh_technique_article(output;ids=String[],
         processed_root=_article_processed_techniques(),
         figure_root=_article_plotsdir("garamonbench","techniques","qualified"),
         paper_root=_article_papersdir("garamonbench","techniques","qualified"),
-        publish_canonical::Bool=true)
+        publish_canonical::Bool=true,exclude_ids=String[],progressive=false)
     root=dirname(@__DIR__)
     rows=technique_smoke_plan(;benchmark_root=root)
     requested=Set(ids)
     isempty(requested) || issubset(requested,Set(row["id"] for row in rows)) ||
         error("unknown technique ID")
     selected=isempty(requested) ? rows : filter(row->row["id"] in requested,rows)
+    filter!(row->row["id"] ∉ exclude_ids,selected)
     recovery=_article_recovery_index(output,processed_root,root)
     refreshed=NamedTuple[]
     pending_measurements=NamedTuple[]
     for row in selected
         archive=joinpath(abspath(output),"benchmark",row["id"])
-        isfile(joinpath(archive,"campaign.toml")) || continue
-        config=_technique_archive_config(archive)
-        result=_refresh_technique_benchmark_article(row,config,archive;
-            processed_root,figure_root,compile_article=false)
+        extensions=progressive ? _refinement_archives(output,row["id"]) : String[]
+        archives=filter(path->isfile(joinpath(path,"campaign.toml")),[archive; extensions])
+        isempty(archives) && continue
+        archive=first(archives)
+        result=try
+            config=_technique_archive_config(archive)
+            _refresh_technique_benchmark_article(row,config,archive;
+                processed_root,figure_root,compile_article=false,additional_archives=archives[2:end])
+        catch exception
+            (!progressive || exception isa InterruptException) && rethrow()
+            @warn "Campaign evidence could not be rebuilt" id=row["id"] reason=failure_message(exception)
+            nothing
+        end
         if !isnothing(result)
             println("Technique ",row["id"],": rebuilt ",result.completed_cases,
                 " archived cases from ",archive)
@@ -924,6 +954,7 @@ function refresh_technique_article(output;ids=String[],
     # Figures can outlive the campaign that generated them. LaTeX must never
     # silently include such a file without regenerating its plot and caption.
     for row in rows
+        row["id"] in exclude_ids && continue
         row["id"] in updated && continue
         result=try
             _refresh_retained_technique_figure(row,processed_root,figure_root;
@@ -931,21 +962,29 @@ function refresh_technique_article(output;ids=String[],
                 archive_paths=get(recovery.archives,row["id"],String[]),
                 searched_roots=recovery.roots)
         catch exception
-            exception isa MissingTechniqueMeasurements || rethrow()
+            exception isa InterruptException && rethrow()
+            (progressive || exception isa MissingTechniqueMeasurements) || rethrow()
             removed=_mark_technique_measurements_pending(row,figure_root)
-            push!(pending_measurements,(;id=row["id"],reason=exception.reason))
-            @warn "Timing measurements are required; legacy curves are not used" id=row["id"] removed reason=exception.reason
+            reason=exception isa MissingTechniqueMeasurements ? exception.reason : failure_message(exception)
+            push!(pending_measurements,(;id=row["id"],reason))
+            @warn "Timing measurements are required; legacy curves are not used" id=row["id"] removed reason
             continue
         end
         isnothing(result) || push!(refreshed,(;id=row["id"],result...))
     end
     source=joinpath(root,"papers","Garamon_research_article_2026-09-27_en.tex")
     for result in refreshed
-        push!(get!(recovery.reports,result.id,String[]),
-            joinpath(dirname(result.summary_csv),"provenance.toml"))
+        path=joinpath(dirname(result.summary_csv),"provenance.toml")
+        if progressive
+            recovery.reports[result.id]=[path]
+        else
+            push!(get!(recovery.reports,result.id,String[]),path)
+        end
     end
+    foreach(id->delete!(recovery.reports,id),exclude_ids)
     pdf=_compile_bench_article(source,figure_root,paper_root;
-        publish_canonical,processed_root,summary_report_paths=recovery.reports)
+        publish_canonical,processed_root,summary_report_paths=recovery.reports,exclude_ids,
+        cold_root=progressive ? joinpath(output,"cold") : nothing)
     (;article_pdf=pdf,figures=refreshed,pending_measurements)
 end
 
@@ -1123,7 +1162,7 @@ end
 
 function _compile_bench_article(tex_source,plot_dir,paper_dir;
     publish_canonical::Bool=true,processed_root=_article_processed_techniques(),
-    summary_report_paths=nothing)
+    summary_report_paths=nothing,exclude_ids=String[],cold_root=nothing)
     compiler=Sys.which("latexmk")
     isnothing(compiler) && error("latexmk is required to compile the article after benchmarking")
     tex_source=abspath(tex_source)
@@ -1137,6 +1176,12 @@ function _compile_bench_article(tex_source,plot_dir,paper_dir;
         mkpath(isolated_output)
         staged_source=joinpath(auxiliary,basename(tex_source))
         cp(tex_source,staged_source)
+        open(joinpath(auxiliary,"article_campaign_scope.tex"),"w") do io
+            for id in exclude_ids
+                println(io,raw"\expandafter\def\csname parkedarticleplot",id,raw"\endcsname{}")
+            end
+        end
+        isnothing(cold_root) || _write_cold_article_summary(auxiliary,cold_root)
         preflight=_article_plotsdir("garamonbench","techniques","preflight")
         qualified=_article_plotsdir("garamonbench","techniques","qualified")
         figure_roots=(plot_dir,qualified,preflight,dirname(tex_source))
@@ -1154,6 +1199,12 @@ function _compile_bench_article(tex_source,plot_dir,paper_dir;
                     stdout=io,stderr=io))
             catch
                 lines=readlines(logfile)
+                latex_log=joinpath(auxiliary,splitext(basename(tex_source))[1]*".log")
+                if isfile(latex_log)
+                    detail=readlines(latex_log)
+                    failure=findfirst(line->startswith(line,"!"),detail)
+                    isnothing(failure) || append!(lines,detail[failure:min(failure+5,length(detail))])
+                end
                 error("LaTeX compilation failed: "*join(last(lines,min(25,length(lines))),"\n"))
             end
         end

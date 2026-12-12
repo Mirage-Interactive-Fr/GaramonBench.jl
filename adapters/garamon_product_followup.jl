@@ -20,7 +20,9 @@ end
 function followup_product_generate(case,dir,rng)
     n,horizon,budget=case["dimension"],case["horizon"],case["support"]
     operation=Symbol(case["product_kind"])
-    diagonal=[isodd(i) ? 1 : -1 for i in 1:n]
+    signature=get(case,"signature","mixed")
+    diagonal=signature=="positive" ? ones(Int,n) :
+        [signature=="degenerate" && i%4==0 ? 0 : isodd(i) ? 1 : -1 for i in 1:n]
     bit(i)=big(1)<<(i-1)
     if operation==:left
         directions=randperm(rng,n)[1:min(n,budget)]
@@ -112,7 +114,8 @@ register_adapter!(BenchmarkAdapter(
     baseline_execute=followup_product_execute,
     baseline_name="Garamon.jl direct sparse product and selected extraction",
     baseline_scenario=(state,case)->Dict(key=>case[key] for key in
-        ("dimension","support","query_count","product_kind","horizon","seed")),
+        ("dimension","support","query_count","product_kind","horizon","seed",
+         ("signature" in keys(case) && case["signature"]!="mixed" ? ("signature",) : ())...)),
     baseline_output_identity=result->bytes2hex(sha256(join(Int64.(vec(result)),","))),
     contract="same owned selected coefficients of a geometric product or left contraction");
     replace=true)

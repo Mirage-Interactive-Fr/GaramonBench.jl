@@ -528,7 +528,8 @@ function _requeue_unmeasured_cases!(output,cases)
 end
 
 function run_resumable_campaign(config;output,on_progress=nothing,baseline_cache_root=nothing,
-                                allow_source_changes::Bool=false,skip_memory_budget::Bool=false)
+                                allow_source_changes::Bool=false,skip_memory_budget::Bool=false,
+                                dimension=nothing)
     cases=expand_cases(config)
     backend=get(config["campaign"],"backend","")
     backend in ("perfchecker","benchmarktools","oracle_preflight") ||
@@ -567,6 +568,7 @@ function run_resumable_campaign(config;output,on_progress=nothing,baseline_cache
             for case in cases
                 id=case_id(case)
                 (id in completed || id in skipped) && continue
+                isnothing(dimension) || get(case,"dimension",0)==dimension || continue
                 # Release previous case objects outside every measured kernel.
                 GC.gc(true)
                 stage=joinpath(output,"staging",id)
@@ -629,9 +631,10 @@ function run_resumable_campaign(config;output,on_progress=nothing,baseline_cache
                         "budget_skipped_ids"=>skipped,"pending_ids"=>pending()))
                 isnothing(on_progress) || on_progress(output,completed,length(cases))
             end
-            manifest["status"]=isempty(skipped) ? "complete" : "complete_with_budget_skips"
+            manifest["status"]=!isempty(pending()) ? "partial" :
+                isempty(skipped) ? "complete" : "complete_with_budget_skips"
             manifest["budget_skipped_ids"]=skipped
-            manifest["completed_utc"]=string(now(UTC))
+            isempty(pending()) && (manifest["completed_utc"]=string(now(UTC)))
             _resume_write(joinpath(output,"campaign.toml"),manifest)
         catch exception
             _resume_write(joinpath(output,"progress.toml"),
@@ -644,7 +647,7 @@ function run_resumable_campaign(config;output,on_progress=nothing,baseline_cache
         end
         _resume_write(joinpath(output,"progress.toml"),
             Dict("status"=>manifest["status"],"completed_ids"=>completed,"budget_skipped_ids"=>skipped,
-                "pending_ids"=>String[]))
+                "pending_ids"=>pending()))
     end
     output
 end

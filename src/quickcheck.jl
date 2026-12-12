@@ -302,7 +302,7 @@ function run_technique_bench(preflight,output;ids=String[],
                              show_progress::Bool=true,
                              update_article::Bool=true,
                              article_every_cases::Int=0,allow_source_changes::Bool=false,
-                             cpp_reference_cache=nothing)
+                             cpp_reference_cache=nothing,dimension=nothing,refinement=false)
     article_every_cases>=0 || throw(ArgumentError("article_every_cases must be nonnegative"))
     root=dirname(@__DIR__)
     rows=technique_bench_plan(;benchmark_root=root)
@@ -321,30 +321,16 @@ function run_technique_bench(preflight,output;ids=String[],
         result=Dict{String,Any}("id"=>row["id"],"name"=>row["name"],
             "benchmark_cases"=>get(row,"benchmark_cases",0),
             "case_id"=>get(row,"case_id",""))
-        directory=joinpath(output,row["id"])
-        if !isnothing(cpp_reference_cache) && row["status"]=="runnable"
-            config=technique_bench_config(row;benchmark_root=root)
-            if !isempty(_cpp_reference_shards(config))
-                try
-                    adapter=joinpath(root,row["adapter"])
-                    if !(adapter in included)
-                        include_technique_adapter(adapter,config)
-                        push!(included,adapter)
-                    end
-                    result["cpp_reference"]=Base.invokelatest(_run_cpp_reference,row,config,
-                        directory,cpp_reference_cache;allow_source_changes)
-                catch exception
-                    exception isa InterruptException && rethrow()
-                    result["cpp_reference"]=Dict("status"=>"incomplete",
-                        "reason"=>failure_message(exception))
-                    @warn "Garamon C++ reference incomplete; continuing Julia benchmarks" id=row["id"] reason=failure_message(exception)
-                end
-            end
-        end
+        directory=refinement ? joinpath(output,"_refinement",row["id"],string(dimension)) :
+            joinpath(output,row["id"])
+        config=row["status"]!="runnable" ? nothing : refinement ? _refinement_config(row,dimension) :
+            isfile(joinpath(directory,"campaign.toml")) && !isnothing(dimension) ?
+                _technique_archive_config(directory) : technique_bench_config(row;benchmark_root=root)
+        isnothing(config) || (result["benchmark_cases"]=length(expand_cases(config)))
         if row["status"]!="runnable"
             result["status"]=row["status"]
         elseif isdir(directory) && _completed_technique_archive(
-            technique_bench_config(row;benchmark_root=root),directory)
+            config,directory)
             result["status"]="complete"
             result["archive"]=directory
         elseif !samefile(dirname(Base.active_project()),joinpath(root,row["environment"]))
@@ -354,10 +340,8 @@ function run_technique_bench(preflight,output;ids=String[],
             result["status"]="requires_threads"
             result["threads"]=row["threads"]
         else
-            local config
             try
                 technique_smoke_evidence(row,preflight;benchmark_root=root)
-                config=technique_bench_config(row;benchmark_root=root)
                 adapter=joinpath(root,row["adapter"])
                 if !(adapter in included)
                     include_technique_adapter(adapter,config)
@@ -368,7 +352,7 @@ function run_technique_bench(preflight,output;ids=String[],
                 try
                     Base.invokelatest(run_resumable_campaign,
                         config;output=directory,allow_source_changes,
-                        baseline_cache_root=joinpath(output,"_baselines"),
+                        baseline_cache_root=joinpath(dirname(directory),"_baselines"),dimension,
                         skip_memory_budget=true,
                         on_progress=(archive,completed,total)->begin
                             _campaign_meter_update!(meter,archive,completed,total)
@@ -402,15 +386,34 @@ function run_technique_bench(preflight,output;ids=String[],
             end
         end
         if result["status"]=="complete"
-            status=resumable_status(technique_bench_config(row;benchmark_root=root),directory)
+            status=resumable_status(config,directory)
             result["validated_cases"]=length(status["completed_ids"])
             result["budget_skipped_ids"]=status["budget_skipped_ids"]
             isempty(status["budget_skipped_ids"]) || (result["status"]="complete_with_budget_skips")
+            isnothing(dimension) || (result["article_status"]="wave_refresh")
+        end
+        if !isnothing(cpp_reference_cache) && result["status"] in ("complete","complete_with_budget_skips")
+            if !isempty(_cpp_reference_shards(config))
+                try
+                    adapter=joinpath(root,row["adapter"])
+                    if !(adapter in included)
+                        include_technique_adapter(adapter,config)
+                        push!(included,adapter)
+                    end
+                    result["cpp_reference"]=Base.invokelatest(_run_cpp_reference,row,config,
+                        directory,cpp_reference_cache;allow_source_changes,dimension)
+                catch exception
+                    exception isa InterruptException && rethrow()
+                    result["cpp_reference"]=Dict("status"=>"incomplete",
+                        "reason"=>failure_message(exception))
+                    @warn "Garamon C++ reference incomplete; continuing Julia benchmarks" id=row["id"] reason=failure_message(exception)
+                end
+            end
         end
         if result["status"] in ("complete","complete_with_budget_skips") && update_article
             try
                 article=Base.invokelatest(_refresh_technique_benchmark_article,row,
-                    technique_bench_config(row;benchmark_root=root),directory)
+                    config,directory)
                 if isnothing(article) && result["status"]=="complete_with_budget_skips"
                     result["article_status"]="budget_skipped_no_measurements"
                 else

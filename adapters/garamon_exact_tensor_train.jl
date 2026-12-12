@@ -28,7 +28,7 @@ end
 
 function tt19_generate(case, directory, rng)
     n = case["dimension"]
-    2<=n<=8 || error("full-coefficient train oracle is bounded to dimensions 2..8")
+    2<=n<=10 || error("full-coefficient train oracle is bounded to dimensions 2..10")
     repeat_weights(v)=Int64[v[mod1(i,4)] for i in 1:n]
     diagonal = repeat_weights([2,-1,0,3])
     left_zero,left_one=repeat_weights([1,2,1,1]),repeat_weights([2,0,1,-1])

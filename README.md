@@ -112,6 +112,32 @@ Use the paired samples and setup stages to decide whether an extra technique
 earns its place. Compare it with the simpler variant on identical cases,
 and examine both warm execution and a complete episode including setup.
 
+### Dimension-ordered continuation
+
+The no-argument handoff script saves the existing campaign in a sibling
+archive directory before invoking `julia scripts/bench.jl --progressive`.
+The original campaign remains the active archive. The controller republishes
+its verified results first, advances through supported dimensions in
+ascending order and runs the shorter grids first inside each dimension.
+Measurements remain sequential to preserve the isolated timing condition.
+The article updates as each dimension contributes evidence and after new
+fresh-process measurements. A failed PDF build does not stop measurements.
+
+Refinements for 05, 06, 08, 09, 14, 16, 19, 21, 35, 38, K5 and K6 use additional
+seeds and separate subarchives under `benchmark/_refinement`. They preserve
+the case identities of the previous grids. A same-scenario median below 0.95
+at one tested dimension and above 1.05 at another triggers a midpoint when
+both endpoints have three samples from distinct seeds. This margin only
+triggers more measurement. Smaller measured gains remain visible. Resource
+failures stay visible in the journals without extrapolating across them.
+
+Fresh-process probes are kept separately in `cold/`. Three launches per route
+and reference report total elapsed process time and first-call time for the
+same case. The reference setup uses the adapter's reference preparation
+contract, which can include preparation shared with the candidate. The
+process time includes package loading and native adapter setup where
+applicable. See `dimension-progress.toml` for slices requiring attention.
+
 ### Memory-limited cases and terminated workers
 
 To install updates and restart from zero, first stop the previous campaign.

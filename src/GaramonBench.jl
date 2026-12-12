@@ -42,6 +42,7 @@ include(joinpath(@__DIR__, "..", "adapters", "external_ga_vector_product.jl"))
 include("report.jl")
 include("article_summary.jl")
 include("bench.jl")
+include("progressive.jl")
 
 function __init__()
     if haskey(ENV, "GARAMON_CPP_ROOT")

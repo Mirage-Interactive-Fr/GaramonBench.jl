@@ -14,6 +14,7 @@ const _CPP_REFERENCE_FIXTURES = Dict(
     "garamon_dense_global"=>:dense,
     "garamon_grade_product"=>:supported,
     "garamon_target_coefficient"=>:supported,
+    "garamon_product_followup"=>:selected_product,
     "garamon_triple_join"=>:supported,
     "garamon_exact_triple_selector"=>:supported,
     "garamon_binary_rank"=>:fixed,
@@ -46,6 +47,9 @@ function _cpp_reference_fixture(kind,f,case)
             kind==:fixed ? (f.left,f.right) : f.supports
         requests = [map(zip,kind==:trace ? supports[f.selected[t]] : supports,values)
             for (t,values) in enumerate(f.coefficients)]
+    elseif kind==:selected_product
+        requests=f.requests
+        targets=f.targets
     elseif kind==:subspace
         targets=f.targets
         requests=[map(zip,(f.left,f.right),f.values)]
@@ -122,6 +126,8 @@ function _cpp_reference_match_id(case)
     if case["adapter"]=="garamon_plan_cache"
         return case_id(Dict(key=>value for (key,value) in case if key ∉ _CPP_REFERENCE_CACHE_AXES))
     end
+    case["adapter"]=="garamon_product_followup" &&
+        return case_id(Dict(key=>value for (key,value) in case if key!="scenario"))
     case_id(case)
 end
 
@@ -142,18 +148,26 @@ function _cpp_reference_config(config)
             haskey(result["grid"],axis) && (result["grid"][axis]=result["grid"][axis][1:1])
         end
     end
+    adapter=="garamon_product_followup" && (result["grid"]["scenario"]=["direct"])
     result
 end
 
-# Garamon generates a lookup table with 2^n entries even when the operands
-# are sparse. Admit at most a million entries in this campaign's build.
-const _CPP_REFERENCE_MAX_DIMENSION = 20
+# The C ABI uses signed Cint masks. Large configurations use a bounded
+# generation attempt instead of assuming that the build will be feasible.
+const _CPP_REFERENCE_MAX_DIMENSION = 30
 
-function _cpp_reference_command(command,log)
+function _cpp_reference_command(command,log;large=false)
     # Use the same toolchain as the other native comparisons.
     timeout=Sys.which("timeout")
-    bounded=isnothing(timeout) ? command :
-        Cmd(`$timeout -k 5s 300s $(command.exec)`;dir=command.dir)
+    if large
+        prlimit=Sys.which("prlimit")
+        (isnothing(timeout) || isnothing(prlimit)) &&
+            error("bounded large Garamon C++ builds require timeout and prlimit")
+        bounded=Cmd(`$timeout -k 5s 30s $prlimit --as=2147483648 -- $(command.exec)`;dir=command.dir)
+    else
+        bounded=isnothing(timeout) ? command :
+            Cmd(`$timeout -k 5s 300s $(command.exec)`;dir=command.dir)
+    end
     open(log,"a") do io
         if !success(pipeline(addenv(bounded,cpp_toolchain_environment()...);stdout=io,stderr=io))
             lines=readlines(log)
@@ -209,13 +223,13 @@ function _cpp_reference_compile(cache,directory,diagonal,scalar,library)
     generation=joinpath(directory,"generated")
     mkpath(joinpath(generation,"output"))
     islink(joinpath(directory,"data")) || symlink(joinpath(root,"data"),joinpath(directory,"data"))
-    _cpp_reference_command(Cmd(`$binary $file`;dir=generation),log)
+    _cpp_reference_command(Cmd(`$binary $file`;dir=generation),log;large=n>20)
     headers=joinpath(generation,"output","garamon_"*namespace,"src")
     header="-DGB_REFERENCE_HEADER=\""*namespace*"/Mvec.hpp\""
     scope="-DGB_REFERENCE_NAMESPACE="*namespace
     flags=scalar===Int64 ? ["-DGB_REFERENCE_INT64"] : String[]
     built=joinpath(directory,"building.so")
-    _cpp_reference_command(`$cxx -std=c++17 -O3 -fno-fast-math -ffp-contract=off -fPIC -shared $header $scope $flags -I$headers -I$eigen_include $_CPP_REFERENCE_SOURCE -o $built`,log)
+    _cpp_reference_command(`$cxx -std=c++17 -O3 -fno-fast-math -ffp-contract=off -fPIC -shared $header $scope $flags -I$headers -I$eigen_include $_CPP_REFERENCE_SOURCE -o $built`,log;large=n>20)
     mv(built,library)
     library
 end
@@ -364,8 +378,9 @@ function _run_bounded_cpp_shard(row,shard,output,cache;allow_source_changes)
     end
 end
 
-function _run_cpp_reference(row,config,archive,cache;allow_source_changes=false)
+function _run_cpp_reference(row,config,archive,cache;allow_source_changes=false,dimension=nothing)
     shards=_cpp_reference_shards(config)
+    isnothing(dimension) || filter!(s->only(s.config["grid"]["dimension"])==dimension,shards)
     isempty(shards) && return Dict("status"=>"no_matching_contract","validated_cases"=>0)
     source=ADAPTERS[config["case_defaults"]["adapter"]]
     _cpp_reference_register(source,cache)

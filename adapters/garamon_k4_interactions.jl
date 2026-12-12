@@ -7,7 +7,7 @@ const K4Scalar = Rational{BigInt}
 function k4_generate(case,directory,rng)
     n, horizon = case["dimension"], case["horizon"]
     corpus=get(case,"corpus","original")
-    upper_dimension=corpus=="original" ? 8 : 12
+    upper_dimension=corpus=="original" ? 8 : corpus=="localized" ? 32 : 12
     3 <= n <= upper_dimension && 1 <= horizon <= 32 || error("bivector fixture budget")
     normals = K4Scalar.(rand(rng,1:3,n,2))
     rotations = [(1,2,3//5,4//5),(2,n,5//13,12//13)]
