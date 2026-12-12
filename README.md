@@ -257,6 +257,11 @@ The full launch includes three additional archives under `benchmark/`:
   model. GATL's Clang compatibility edits are applied to a temporary copy
   of the pinned headers. Grassmann uses its pinned artifact source in an
   isolated Julia environment prepared once per worker.
+  New routes share the direct Julia baseline when the actual coefficients,
+  metric, output, precision, sample count and execution context match.
+  Figure E3 uses archived direct Julia measurements for matching cases.
+  Its full-support panel shows all libraries. The sparse panels show the
+  two Garamon references and external routes that lead at a measured batch size.
   At higher dimension, a Garamon C++ reference outside the supported
   contract has no timing. Large compatible attempts are bounded. A
   validated warm batch at least 100 times slower than direct Garamon.jl

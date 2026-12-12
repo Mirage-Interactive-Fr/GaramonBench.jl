@@ -180,6 +180,9 @@ GaramonBench.register_adapter!(GaramonBench.BenchmarkAdapter(
     execute=gb_cross_vector_execute,
     baseline_execute=gb_cross_vector_baseline,
     baseline_name="Garamon.jl direct vector product",
+    baseline_scenario=(state,case)->merge(gb_baseline_scenario(state,case),
+        Dict("precision"=>case["precision"],"bigfloat_bits"=>state.bits)),
+    baseline_output_identity=result->bytes2hex(sha256(join(vec(BigInt.(result)),","))),
     oracle=(state,result)->size(result)==size(state.fixture.expected) &&
         result==state.fixture.expected && eltype(result)==state.scalar_type &&
         (state.bits==0 || all(x->precision(x)==state.bits,result)),

@@ -218,8 +218,10 @@ function _technique_caption_text(rows,parameters,total;id="")
     if id=="E3"
         return coverage*" cases have qualified Float32 timings. Columns match the operand support "*
             "pattern and batch sizes. The top panels use the standard library routes and show median "*
-            "warm ns per product. The bottom panels divide each optimized Garamon.jl route by the "*
-            "standard Garamon.jl product on the same operands. The dashed line marks equality. "*
+            "warm ns per product. The full-support panel shows all libraries; the other panels "*
+            "show the two Garamon references and the fastest measured external route for each size. "*
+            "The bottom panels reuse the measured direct Garamon.jl time for the matching scenario "*
+            "when available, and otherwise use the case's paired baseline. The dashed line marks equality. "*
             "Missing points have no qualified timing in this build."
     elseif id=="C3"
         return coverage*" planned cases have qualified timing data. "*
@@ -281,23 +283,35 @@ function _draw_ega3_calibration(cairo,rows,parameters,total,destination)
     figure=cairo.Figure(size=(1440,940),fontsize=19)
     scenario(row)=parameters[row.case_id]["scenario"]
     horizon(row)=parameters[row.case_id]["horizon"]
+    key(row)=(horizon(row),get(parameters[row.case_id],"seed",nothing),
+        get(parameters[row.case_id],"precision","Float32"))
     ticks=([1,32,1024],["1","32","1024"])
     for (column,(pattern,title)) in enumerate((("full","3 × 3 occupied coordinates"),
             ("axis","1 × 1 occupied coordinates"),("staggered","2 × 2 occupied coordinates")))
         points=filter(r->get(parameters[r.case_id],"operand_pattern","full")==pattern,rows)
+        direct=Dict(key(r)=>r.median_ns for r in points if scenario(r)=="garamon_direct")
+        ratio(r)=haskey(direct,key(r)) && direct[key(r)]>0 ?
+            r.median_ns/direct[key(r)] : r.time_ratio
         for (i,routes) in enumerate((_E3_CALIBRATION_ROUTES,_E3_OPTIMIZED_ROUTES))
             axis=cairo.Axis(figure[i,column];title=i==1 ? title : "",
                 xlabel="Products per batch",ylabel=i==1 ? "Median warm ns / product" :
                     "Warm time / direct Garamon.jl",xscale=log2,yscale=log10,xticks=ticks)
             cairo.xlims!(axis,0.7,1450)
             measured=filter(r->scenario(r) in routes,points)
+            if i==1 && pattern!="full"
+                external=filter(r->scenario(r) ∉ ("garamon_direct","garamon_cpp"),measured)
+                fastest=Set(scenario(argmin(r->r.median_ns,filter(r->horizon(r)==h,external)))
+                    for h in unique(horizon.(external)))
+                filter!(r->scenario(r) in ("garamon_direct","garamon_cpp") ||
+                    scenario(r) in fastest,measured)
+            end
             if isempty(measured)
                 cairo.ylims!(axis,(i==1 ? (1,10) : (0.5,2))...)
                 cairo.text!(axis,32,i==1 ? 3 : 1;text="Timing pending",align=(:center,:center))
                 continue
             end
             if i==2
-                lower,upper,_=_technique_ratio_limits(measured)
+                lower,upper,_=_technique_ratio_limits((;time_ratio=ratio(r)) for r in measured)
                 cairo.ylims!(axis,lower,upper)
                 axis.yticks[]=_technique_ratio_ticks(lower,upper)
                 cairo.hlines!(axis,[1.0];color=:black,linestyle=:dash)
@@ -305,15 +319,19 @@ function _draw_ega3_calibration(cairo,rows,parameters,total,destination)
             for (j,route) in enumerate(routes)
                 subset=sort(filter(r->scenario(r)==route,measured);by=horizon)
                 isempty(subset) && continue
-                values=i==1 ? [r.median_ns/horizon(r) for r in subset] : getproperty.(subset,:time_ratio)
-                cairo.scatterlines!(axis,horizon.(subset),values;color=colors[j],marker=markers[j])
+                values=i==1 ? [r.median_ns/horizon(r) for r in subset] : ratio.(subset)
+                if length(subset)>1
+                    cairo.lines!(axis,horizon.(subset),values;color=colors[j],linewidth=2)
+                else
+                    cairo.scatter!(axis,horizon.(subset),values;color=colors[j],marker=markers[j])
+                end
             end
         end
     end
     cairo.Label(figure[0,1:3],"EGA3 Float32 calibration — "*string(length(rows))*"/"*string(total)*" qualified cases")
     for (i,routes) in enumerate((_E3_CALIBRATION_ROUTES,_E3_OPTIMIZED_ROUTES))
         cairo.Legend(figure[2+i,1:3],
-            [cairo.MarkerElement(;color=colors[j],marker=markers[j]) for j in eachindex(routes)],
+            [cairo.LineElement(;color=colors[j],linewidth=2) for j in eachindex(routes)],
             [_CROSS_LIBRARY_LABELS[route] for route in routes];
             orientation=:horizontal,framevisible=false)
     end
