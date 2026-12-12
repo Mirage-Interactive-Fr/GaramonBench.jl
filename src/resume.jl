@@ -527,6 +527,70 @@ function _requeue_unmeasured_cases!(output,cases)
     end
 end
 
+function _ega3_execution_matches(old,new,case)
+    old["environment"]==new["environment"] || return false
+    sources=old["repositories"]
+    current=new["repositories"]
+    keys(sources)==keys(current) || return false
+    all(k->k=="benchmark" || sources[k]["sha256"]==current[k]["sha256"],keys(sources)) ||
+        return false
+    route=case["scenario"]
+    relevant(path)=path in ("adapters/garamon_cross_library.jl","adapters/julia_products_kernels.jl",
+        "src/runner.jl","src/configuration.jl") ||
+        !startswith(route,"garamon_") && path in ("Artifacts.toml","src/external_ga.jl","src/cpp_install.jl") ||
+        route=="garamon_cpp" && path in ("Artifacts.toml","src/cpp_install.jl") ||
+        route=="grassmann_jl" && path=="adapters/grassmann_jl_vector_product.jl" ||
+        route in _EXTERNAL_GA_NATIVE_ROUTES && route!="grassmann_jl" &&
+            path=="adapters/external_ga/prepared_vector_product.cpp"
+    files(repo)=Dict(f["path"]=>f["sha256"] for f in repo["files"] if relevant(f["path"]))
+    files(sources["benchmark"])==files(current["benchmark"])
+end
+
+function _stage_peer_ega3_case!(stage,output,case,manifest,execution,samples)
+    get(case,"adapter","")=="garamon_cross_library" || return false
+    basename(output) in ("C3","E3") && basename(dirname(output))=="benchmark" || return false
+    Threads.nthreads(:default)==1 && Threads.nthreads(:interactive)==0 || return false
+    peer=joinpath(dirname(output),basename(output)=="C3" ? "E3" : "C3")
+    cid=case_id(case)
+    source=joinpath(peer,"cases",cid)
+    isfile(joinpath(source,"completion.toml")) || return false
+    try
+        islink(source) && return false
+        peer_manifest=TOML.parsefile(joinpath(peer,"campaign.toml"))
+        peer_manifest["machine"]["sha256"]==manifest["machine"]["sha256"] &&
+            peer_manifest["condition"]==manifest["condition"] &&
+            cid in peer_manifest["case_ids"] || return false
+        machine=TOML.parsefile(joinpath(peer,"machine_before.toml"))
+        machine["julia_default_threads"]==1 && machine["julia_interactive_threads"]==0 ||
+            return false
+        current_machine=TOML.parsefile(joinpath(output,"machine_before.toml"))
+        all(k->get(machine,k,nothing)==get(current_machine,k,nothing),
+            ("affinity","thread_environment","cxx_version","cmake_version")) || return false
+        marker=_resume_verify_case(source,case,peer_manifest["run_signature"],samples;
+            backend="benchmarktools")
+        previous=get(marker,"execution_signature",peer_manifest["run_signature"])
+        revision=previous==peer_manifest["run_signature"] ? peer_manifest :
+            only(filter(r->r["run_signature"]==previous,peer_manifest["source_revisions"]))
+        _ega3_execution_matches(revision,execution,case) || return false
+        cp(source,stage)
+        provenance=Dict("source_route"=>basename(peer),"source_case"=>cid,
+            "source_run_signature"=>peer_manifest["run_signature"],"source_execution_signature"=>previous,
+            "source_completion_sha256"=>_resume_sha(joinpath(source,"completion.toml")))
+        _resume_write(joinpath(stage,"peer-calibration.toml"),provenance)
+        marker["run_signature"]=manifest["run_signature"]
+        marker["execution_signature"]=execution["run_signature"]
+        marker["diagnostic_artifacts"]=_resume_artifacts(stage)
+        _resume_write(joinpath(stage,"completion.toml"),marker)
+        _resume_verify_case(stage,case,manifest["run_signature"],samples;backend="benchmarktools")
+        true
+    catch exception
+        exception isa InterruptException && rethrow()
+        isdir(stage) && rm(stage;recursive=true)
+        @warn "Peer calibration could not be reused" case=cid peer reason=failure_message(exception)
+        false
+    end
+end
+
 function run_resumable_campaign(config;output,on_progress=nothing,baseline_cache_root=nothing,
                                 allow_source_changes::Bool=false,skip_memory_budget::Bool=false,
                                 dimension=nothing)
@@ -582,6 +646,20 @@ function run_resumable_campaign(config;output,on_progress=nothing,baseline_cache
                     isdir(stage) || error("unexpected staging file: "*stage)
                     # No completion marker: this work did not pass qualification.
                     rm(stage;recursive=true)
+                end
+                if backend=="benchmarktools" &&
+                        _stage_peer_ega3_case!(stage,output,case,manifest,execution,samples)
+                    tree_bytes(output)<=get(limits,"archive_bytes",256<<20) ||
+                        error("resumable archive budget")
+                    mv(stage,joinpath(output,"cases",id))
+                    rm(joinpath(output,"active-case.toml");force=true)
+                    push!(completed,id)
+                    println("Reused validated peer calibration: ",id)
+                    _resume_write(joinpath(output,"progress.toml"),
+                        Dict("status"=>"running","completed_ids"=>completed,
+                            "budget_skipped_ids"=>skipped,"pending_ids"=>pending()))
+                    isnothing(on_progress) || on_progress(output,completed,length(cases))
+                    continue
                 end
                 mkpath(stage)
                 _resume_write(joinpath(stage,"case.toml"),case)

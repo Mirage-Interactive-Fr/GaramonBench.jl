@@ -277,6 +277,34 @@ relative execution speed.}
 \label{tab:design}
 \end{table}
 
+\section{Matched library comparisons}
+The unit of comparison is the same operation on the same operands, in
+the same dimension and precision, with the same owned output.
+Figure~\ref{fig:technique-E3} calibrates shared 3D vector products and
+Figure~\ref{fig:technique-C3} varies coefficient precision. The selected-output
+product and contraction comparison in Figure~\ref{fig:technique-K6} adds
+same-input Garamon C++ timings where the native adapter can provide them.
+See Section~\ref{sec:fresh-process} for fresh-process measurements when available.
+
+\paragraph{Metric and dimension.}
+Dimension counts basis directions. The metric specifies their products.
+For example, the Euclidean vector \(e_1\) squares to one. In projective
+geometric algebra for 3D geometry, the extra homogeneous direction \(e_0\)
+squares to zero and is orthogonal to the Euclidean directions. A product
+containing \(e_0^2\) can vanish while an otherwise identical Euclidean
+product survives. We therefore track metric and support together with
+dimension and operation. A change across several matched observations
+can trigger intermediate or neighboring dimensions.
+
+\paragraph{CPU and GPU.}
+Figure~\ref{fig:technique-29} compares Garamon.jl's direct CPU reference
+with packed CPU execution, GPU execution on resident inputs with owned
+host output, and a complete GPU episode including uploads and download.
+The same exact geometric-product oracle checks every route.
+The external-library panels report the CPU routes qualified for their
+common workload. A GPU result requires a working device adapter for
+that same operation, input and ownership contract.
+
 \techniqueguide{C3}{Figure~\ref{fig:technique-C3}: the effect of precision on Garamon vector products}
 {This comparison measures the complete geometric product of two vectors in
 three-dimensional Euclidean algebra. Each request
@@ -2309,5 +2337,7 @@ Journal of Open Source Software 5, 2673 (2020).
 \end{thebibliography}
 \IfFileExists{article_cold_summary.tex}{%
 \clearpage\section{Fresh-process timings}\label{sec:fresh-process}
-\input{article_cold_summary.tex}}{}
+\input{article_cold_summary.tex}}{%
+\section{Fresh-process timings}\label{sec:fresh-process}
+Fresh-process observations are pending for this build.}
 \end{document}

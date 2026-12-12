@@ -8,8 +8,8 @@ const _REFINEMENT_DIMENSIONS = Dict(
     "21"=>[6,7,8,9,10,11,12,16,24,32,48,64],
     "35"=>[2,3,4,6,8,12,16,24,32,48,64],
     "38"=>[2,3,4,6,8,10,12,16,24,32,48,64,65,96,128,129],
-    "K5"=>[16,24,32], "K6"=>[6,8,12,16,24,32,48,64,65,96,128,129],
-    "E3"=>[3])
+    "K5"=>[16,24,32], "K6"=>[2,3,4,5,6,7,8,9,10,11,12,16,24,32,48,63,64,65,66,96,127,128,129,130,131],
+    "E3"=>[3], "29"=>[2,3,4,5,6,7,8,12,16,24,32,63,64,65,66,96,127,128])
 const _COLD_PRIORITY = Set(["01","05","06","08","09","14","15","16","17","19",
     "21","35","38","C3","E3"])
 
@@ -25,6 +25,18 @@ function _refinement_config(row,n;primary=nothing)
     config=technique_bench_config(row)
     grid=config["grid"]
     grid["dimension"]=[n]
+    if row["id"]=="29"
+        grid["strategy"]=["cpu_packed","gpu_host_owned","gpu_complete","gpu_complete_pinned"]
+        grid["signature"]=["positive","mixed","degenerate"]
+        grid["family"]=["higher_rank","low_rank_high_grade"]
+        if n in (8,65)
+            push!(get!(config,"case_constraints",Any[]),Dict(
+                "when"=>Dict("strategy"=>"gpu_host_owned","family"=>"higher_rank"),
+                "require"=>Dict("signature"=>["positive","degenerate"])))
+        end
+        config["limits"]["max_cases"]=prod(length,values(grid))
+        return config
+    end
     if row["id"]=="E3"
         # Full-support cases in an older archive retain their original
         # identities. Only the missing routes are added for that support.
@@ -50,7 +62,14 @@ function _refinement_config(row,n;primary=nothing)
         grid["scenario"]=filter(s->!occursin('D',s),grid["scenario"])
     elseif row["id"]=="K6"
         grid["signature"]=["positive","mixed","degenerate"]
-        config["case_constraints"][1]["require"]["dimension"]=collect(6:12)
+        if n<6
+            grid["support"]=[min(binomial(n,2),4)]
+            grid["query_count"]=filter(q->q<=2^n,grid["query_count"])
+            n==4 && push!(grid["signature"],"pga")
+            n==5 && push!(grid["signature"],"cga")
+            n<4 && filter!(!=("degenerate"),grid["signature"])
+        end
+        config["case_constraints"][1]["require"]["dimension"]=collect(2:12)
     end
     config["limits"]["samples"]=max(15,config["limits"]["samples"])
     config["limits"]["max_cases"]=max(1,prod(length,values(grid)))
@@ -165,7 +184,10 @@ function _cold_process_sample(group,output,row,job,config,case,baseline)
             a=GaramonBench.ADAPTERS[c["adapter"]]
             started=time_ns()
             f=a.generate(c,dirname(input),Xoshiro(c["seed"]))
-            s=a.prepare(a.build(f,c,dirname(input)),c,dirname(input))
+            build_started=time_ns()
+            built=a.build(f,c,dirname(input))
+            built_at=time_ns()
+            s=a.prepare(built,c,dirname(input))
             b=nothing
             try
                 if mode=="baseline"
@@ -182,7 +204,7 @@ function _cold_process_sample(group,output,row,job,config,case,baseline)
                 end
                 check(s,y)===true || error("cold output rejected by oracle")
                 GaramonBench.write_toml(result,Dict("setup_ns"=>ready-started,
-                    "first_call_ns"=>done-ready))
+                    "build_ns"=>built_at-build_started,"first_call_ns"=>done-ready))
             finally
                 isnothing(b) || a.baseline_cleanup(b)
                 a.cleanup(s)
@@ -213,20 +235,45 @@ function _cold_wave(group,output,row,job)
     cases=filter(c->get(c,"dimension",0)==job.n,expand_cases(job.config))
     profiles=Dict{Tuple,Any}()
     for case in sort!(cases;by=c->get(c,"horizon",1))
-        key=job.id in ("15","C3","E3") ?
-            (get(case,"scenario",""),get(case,"precision","")) : ()
+        signature=get(case,"signature","")
+        key=job.id in ("15","C3","E3","K6","29") ?
+            (Tuple(get(case,k,"") for k in ("scenario","precision","operand_pattern","product_kind"))...,
+                job.id=="29" ? case["strategy"] : "",
+                signature in ("pga","cga") ? signature : "") : ()
         get!(profiles,key,case)
     end
     for case in sort!(collect(values(profiles));by=case_id)
         id=case_id(case)
         record=joinpath(output,"cold",job.id,id*".toml")
-        isfile(record) && continue
+        previous=isfile(record) ? TOML.parsefile(record) : nothing
+        comparison=job.id in ("C3","E3","K6")
+        !isnothing(previous) && (!comparison || get(previous,"direct_reference",false)) && continue
         try
-            candidates=[_cold_process_sample(group,output,row,job,job.config,case,false) for _ in 1:3]
-            baselines=[_cold_process_sample(group,output,row,job,job.config,case,true) for _ in 1:3]
+            direct_path=joinpath(output,"cold-reference",id*".toml")
+            candidates=isnothing(previous) && isfile(direct_path) ?
+                TOML.parsefile(direct_path)["samples"] : isnothing(previous) ?
+                [_cold_process_sample(group,output,row,job,job.config,case,false) for _ in 1:3] :
+                previous["candidate"]
+            baselines=if comparison
+                direct=copy(case)
+                direct["scenario"]=job.id=="K6" ? "direct" : "garamon_direct"
+                get(direct,"operand_pattern","")=="full" && delete!(direct,"operand_pattern")
+                path=joinpath(output,"cold-reference",case_id(direct)*".toml")
+                if isfile(path)
+                    TOML.parsefile(path)["samples"]
+                else
+                    samples=case==direct ? candidates :
+                        [_cold_process_sample(group,output,row,job,job.config,direct,false) for _ in 1:3]
+                    mkpath(dirname(path))
+                    _resume_write(path,Dict("samples"=>samples))
+                    samples
+                end
+            else
+                [_cold_process_sample(group,output,row,job,job.config,case,true) for _ in 1:3]
+            end
             mkpath(dirname(record))
             _resume_write(record,Dict("technique"=>job.id,"case"=>case,
-                "candidate"=>candidates,"baseline"=>baselines))
+                "candidate"=>candidates,"baseline"=>baselines,"direct_reference"=>comparison))
             wrote=true
         catch exception
             exception isa InterruptException && rethrow()
@@ -234,6 +281,21 @@ function _cold_wave(group,output,row,job)
         end
     end
     wrote
+end
+
+function _cold_matched_warm(root,id,case)
+    output=dirname(root)
+    cid=case_id(case)
+    for archive in [joinpath(output,"benchmark",id); _refinement_archives(output,id)]
+        directory=joinpath(archive,"cases",cid)
+        isfile(joinpath(directory,"completion.toml")) || continue
+        manifest=TOML.parsefile(joinpath(archive,"campaign.toml"))
+        config=TOML.parsefile(joinpath(archive,"configuration.toml"))
+        _resume_verify_case(directory,case,manifest["run_signature"],
+            config["limits"]["samples"];backend="benchmarktools")
+        return median(_bench_warm_times(joinpath(directory,"samples.csv")))
+    end
+    nothing
 end
 
 function _write_cold_article_summary(directory,root)
@@ -244,15 +306,27 @@ function _write_cold_article_summary(directory,root)
     order=sort!(records;by=r->(r["case"]["dimension"],r["technique"],case_id(r["case"])))
     open(joinpath(directory,"article_cold_summary.tex"),"w") do io
         println(io,raw"\paragraph{Fresh-process checks.} Three new Julia processes per route and reference. End-to-end time includes process startup, package loading, setup, the first call, and oracle verification. Native routes include their adapter initialization. These are separate from steady-state ratios.")
-        println(io,raw"\begin{longtable}{llrrrr}\toprule Route & Scenario & $n$ & Candidate s & Reference s & First call ms \\ \midrule\endhead")
+        println(io,raw"\small\begin{longtable}{p{.28\linewidth}rrrrrrr}\toprule Route and scenario & $n$ & Cold s & Ref. s & Setup ms & Build ms & First ms & Warm ms \\ \midrule\endhead")
         for r in order
             c=r["case"]
-            scenario=join(filter(!isempty,[get(c,"scenario",""),get(c,"precision","")])," / ")
+            scenario=join(filter(!isempty,[get(c,k,"") for k in
+                ("scenario","precision","operand_pattern","product_kind","signature","strategy")])," / ")
             label=replace(scenario,"_"=>raw"\_")
             value(key,field,scale)=round(median(getindex.(r[key],field))/scale;sigdigits=3)
-            println(io,r["technique"]," & ",label," & ",c["dimension"]," & ",
+            warm=try
+                _cold_matched_warm(root,r["technique"],c)
+            catch exception
+                exception isa InterruptException && rethrow()
+                @warn "Could not pair cold probe with a verified warm case" reason=failure_message(exception)
+                nothing
+            end
+            println(io,r["technique"]," ",label," & ",c["dimension"]," & ",
                 value("candidate","process_ns",1e9)," & ",value("baseline","process_ns",1e9),
-                " & ",value("candidate","first_call_ns",1e6),raw" \\ ")
+                " & ",value("candidate","setup_ns",1e6),
+                " & ",all(t->haskey(t,"build_ns"),r["candidate"]) ?
+                    value("candidate","build_ns",1e6) : "--",
+                " & ",value("candidate","first_call_ns",1e6),
+                " & ",isnothing(warm) ? "--" : round(warm/1e6;sigdigits=3),raw" \\ ")
         end
         println(io,raw"\bottomrule\end{longtable}")
     end
@@ -261,6 +335,7 @@ end
 function _refinement_midpoints(row,output)
     id=row["id"]
     profiles=Dict{String,Dict{Int,Vector{Float64}}}()
+    parameters_by_profile=Dict{String,Any}()
     for archive in _refinement_archives(output,id)
         config=_technique_archive_config(archive)
         samples,parameters=_technique_report_rows(row,config,archive)
@@ -269,9 +344,28 @@ function _refinement_midpoints(row,output)
             delete!(case,"dimension")
             delete!(case,"seed")
             isfinite(sample.time_ratio) && sample.time_ratio>0 || continue
-            profile=get!(profiles,case_id(case),Dict{Int,Vector{Float64}}())
+            key=case_id(case)
+            parameters_by_profile[key]=case
+            profile=get!(profiles,key,Dict{Int,Vector{Float64}}())
             push!(get!(profile,sample.dimension,Float64[]),sample.time_ratio)
         end
+    end
+    changes=Dict{String,Any}[]
+    for (key,profile) in profiles
+        dims=sort!([n for n in keys(profile) if length(profile[n])>=3])
+        for (lo,hi) in zip(dims,Iterators.drop(dims,1))
+            a,b=median(profile[lo]),median(profile[hi])
+            max(a,b)>=2*min(a,b) || continue
+            push!(changes,Dict("dimensions"=>[lo,hi],"warm_ratios"=>[a,b],
+                "observations"=>[length(profile[lo]),length(profile[hi])],
+                "parameters"=>parameters_by_profile[key]))
+        end
+    end
+    if !isempty(changes)
+        path=joinpath(output,"dimension-changes",id*".toml")
+        mkpath(dirname(path))
+        sort!(changes;by=r->(Tuple(r["dimensions"]),case_id(r["parameters"])))
+        _resume_write(path,Dict("changes"=>changes))
     end
     _crossing_midpoints(values(profiles))
 end
@@ -281,10 +375,19 @@ function _crossing_midpoints(profiles)
     for profile in profiles
         dimensions=sort!(collect(keys(profile)))
         for (lo,hi) in zip(dimensions,Iterators.drop(dimensions,1))
-            hi-lo>1 || continue
             min(length(profile[lo]),length(profile[hi]))>=3 || continue
             a,b=median(profile[lo]),median(profile[hi])
-            min(a,b)<0.95 && max(a,b)>1.05 && push!(result,(lo+hi)÷2)
+            crosses_reference=min(a,b)<0.95 && max(a,b)>1.05
+            abrupt_change=max(a,b)>=2*min(a,b)
+            crosses_reference || abrupt_change || continue
+            if hi-lo>1
+                push!(result,(lo+hi)÷2)
+            else
+                for n in (lo-1,hi+1)
+                    first(dimensions)<=n<=last(dimensions) && !haskey(profile,n) &&
+                        push!(result,n)
+                end
+            end
         end
     end
     sort!(collect(result))
@@ -328,15 +431,17 @@ function run_progressive_technique_campaign(output;gpu=:auto,show_progress=true)
         attempted=Set{Tuple{String,Int,Bool}}()
         journal=joinpath(destination,"dimension-progress.toml")
         records=Dict{String,Any}[]
-        save(status)=_resume_write(journal,Dict("status"=>status,"jobs"=>records))
+        save(status)=_resume_write(journal,Dict("status"=>status,"jobs"=>records,
+            "unavailable_projects"=>sort!(collect(unavailable))))
         save("running")
         try
             mktempdir(;prefix="garamon-progressive-cpp-") do cache
+                deferred_cold=NamedTuple[]
                 while !isempty(jobs)
                     n=minimum(keys(jobs))
                     wave=pop!(jobs,n)
                     println("Dimension ",n," · ",length(wave)," planned route slices")
-                    sort!(wave;by=j->(j.id in ("E3","C3") ? 0 : 1,j.work,j.refinement,j.id))
+                    sort!(wave;by=j->(j.work,j.refinement,j.id))
                     cold_jobs=NamedTuple[]
                     last_refresh=0.0
                     changed=false
@@ -372,8 +477,12 @@ function run_progressive_technique_campaign(output;gpu=:auto,show_progress=true)
                                     last_refresh=time()
                                 end
                             end
-                            id in _COLD_PRIORITY && !job.refinement &&
-                                n in (2,3,4,8,16,32,64,128) && push!(cold_jobs,job)
+                            if id=="E3" || id=="K6" && n in (4,5,6,12,64,129,130) ||
+                               id=="29" && n in (2,3,8,65) ||
+                               id in _COLD_PRIORITY && !job.refinement &&
+                               n in (2,3,4,8,16,32,64,128)
+                                push!(cold_jobs,job)
+                            end
                         catch exception
                             exception isa InterruptException && rethrow()
                             status=failure_message(exception)
@@ -385,8 +494,12 @@ function run_progressive_technique_campaign(output;gpu=:auto,show_progress=true)
                     end
                     changed && _progressive_refresh(destination)
                     cold_changed=false
-                    for job in cold_jobs
-                        cold_changed|=_cold_wave(routes[job.id],destination,rows[job.id],job)
+                    append!(deferred_cold,cold_jobs)
+                    if n>=4 || isempty(jobs)
+                        for job in deferred_cold
+                            cold_changed|=_cold_wave(routes[job.id],destination,rows[job.id],job)
+                        end
+                        empty!(deferred_cold)
                     end
                     cold_changed && _progressive_refresh(destination)
                     for id in unique(job.id for job in wave if job.refinement)

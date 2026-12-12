@@ -21,17 +21,31 @@ function followup_product_generate(case,dir,rng)
     n,horizon,budget=case["dimension"],case["horizon"],case["support"]
     operation=Symbol(case["product_kind"])
     signature=get(case,"signature","mixed")
-    diagonal=signature=="positive" ? ones(Int,n) :
+    diagonal=if signature=="pga"
+        n==4 || error("Euclidean 3D PGA requires four basis directions")
+        [0,1,1,1]
+    elseif signature=="cga"
+        n==5 || error("Euclidean 3D CGA requires five basis directions")
+        [1,1,1,1,-1]
+    elseif signature=="positive"
+        ones(Int,n)
+    elseif signature in ("mixed","degenerate")
         [signature=="degenerate" && i%4==0 ? 0 : isodd(i) ? 1 : -1 for i in 1:n]
+    else
+        error("unknown product metric signature: "*signature)
+    end
     bit(i)=big(1)<<(i-1)
     if operation==:left
         directions=randperm(rng,n)[1:min(n,budget)]
         left=bit.(directions)
         # Always include one occupied left direction in each right bivector.
         right_pool=sort!(unique([bit(i)|bit(j) for i in directions for j in 1:n if i!=j]))
+        budget<=length(right_pool) || error("support budget exceeds available right bivectors")
         right=shuffle!(rng,right_pool)[1:budget]
     else
-        make_mask()=sum(bit(i) for i in randperm(rng,n)[1:rand(rng,1:4)])
+        budget<=sum(g->binomial(n,g),1:min(4,n)) ||
+            error("support budget exceeds available non-scalar blades")
+        make_mask()=sum(bit(i) for i in randperm(rng,n)[1:rand(rng,1:min(4,n))])
         left=BigInt[]
         right=BigInt[]
         for masks in (left,right)
@@ -46,6 +60,8 @@ function followup_product_generate(case,dir,rng)
     reference=[followup_product_terms(a,b,diagonal,operation) for (a,b) in requests]
     reachable=shuffle!(rng,sort!(collect(keys(first(reference)))))
     requested=case["query_count"]
+    mask_count=big(1)<<n
+    requested<=mask_count || error("requested more coefficients than there are blade masks")
     targets=reachable[1:min(requested,length(reachable))]
     # Keep the requested output size fixed, including exact-zero queries when
     # the structural support of the contraction is smaller than the budget.
@@ -53,6 +69,12 @@ function followup_product_generate(case,dir,rng)
         mask=big(length(targets))
         while mask in targets
             mask+=1
+        end
+        if mask>=mask_count
+            mask=big(0)
+            while mask in targets
+                mask+=1
+            end
         end
         push!(targets,mask)
     end

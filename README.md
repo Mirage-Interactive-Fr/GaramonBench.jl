@@ -147,6 +147,25 @@ contract, which can include preparation shared with the candidate. The
 process time includes package loading and native adapter setup where
 applicable. See `dimension-progress.toml` for slices requiring attention.
 
+The cold appendix pairs the setup and first call of each probe with the
+verified warm median of that exact case, when present. E3 probes cover each
+scheduled library and operand pattern. K6 probes sample both operations
+and their compatible routes at representative dimensions. Their direct
+Garamon.jl fresh-process reference is shared between matching routes.
+Refinement also triggers when the matched-scenario median ratio changes
+by at least a factor of two, even on the same side of parity. When adjacent
+dimensions diverge, missing neighbors within the surveyed range are
+queued. K6 explicitly crosses the 64/65 and 128/129 mask boundaries.
+Its small-dimension grid distinguishes Euclidean, mixed and degenerate
+metrics and adds 3D PGA in algebra dimension four and 3D CGA in an
+orthogonal basis of signature (4,1) in algebra dimension five.
+
+The progressive GPU route starts at dimensions 2 through 8 in order.
+It compares packed CPU, resident CUDA with owned host output, and full
+CUDA transfers using pageable or pinned output. Each branch uses the
+same independent product oracle and the direct CPU reference. External
+CPU measurements from E3 are kept separate from this device workload.
+
 ### Memory-limited cases and terminated workers
 
 To install updates and restart from zero, first stop the previous campaign.

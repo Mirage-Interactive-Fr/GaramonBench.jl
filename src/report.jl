@@ -241,7 +241,8 @@ function _technique_caption_text(rows,parameters,total;id="")
     elseif id=="K6"
         cpp_count=count(r->!isnothing(_technique_cpp_ratio(r)),rows)
         return coverage*" planned cases have qualified timing data. Panels distinguish the operation "*
-            "and the number of requested coefficients. Color identifies the execution route. "*
+            "and the number of requested coefficients. Color identifies the execution route "*
+            "and marker shape identifies the metric. "*
             "The same dimension and route can contain several seeds, metric signatures, input supports "*
             "and batch sizes. The dashed line marks equality with the same-input reference. "*
             (cpp_count>0 ? "The upper panels use direct sparse Garamon.jl; the lower panels use verified "*
@@ -379,7 +380,8 @@ function _draw_campaign_extension(cairo,id,rows,parameters,total,destination)
             framevisible=false)
     elseif id=="K6"
         routes=("direct","dense","prepared","workspace","dense-workspace","xor")
-        markers=[:circle,:rect,:diamond,:utriangle,:dtriangle,:pentagon]
+        signatures=("positive","mixed","degenerate","pga","cga")
+        markers=[:circle,:rect,:diamond,:utriangle,:dtriangle]
         labels=["Direct sparse","Direct dense","Prepared plan","Sparse workspace",
             "Dense workspace","XOR queries"]
         comparisons=[(rows,:time_ratio,"Julia reference")]
@@ -392,24 +394,29 @@ function _draw_campaign_extension(cairo,id,rows,parameters,total,destination)
                     " | "*string(q)*" coefficients",
                 xlabel="Algebra dimension",ylabel=j==1 ? "Warm time / "*reference : "",
                 yscale=log10,yticks=_technique_ratio_ticks(lower,upper),xscale=log2,
-                xticks=([6,8,12,16,65,129],["6","8","12","16","65","129"]))
+                xticks=([2,4,8,16,32,64,129],["2","4","8","16","32","64","129"]))
             cairo.hlines!(axis,[1.0];color=:black,linestyle=:dash)
-            for (k,route) in enumerate(routes)
+            for (k,route) in enumerate(routes), (m,signature) in enumerate(signatures)
                 points=filter(source) do row
                     p=parameters[row.case_id]
-                    p["product_kind"]==operation && p["query_count"]==q && scenario(row)==route
+                    p["product_kind"]==operation && p["query_count"]==q && scenario(row)==route &&
+                        get(p,"signature","mixed")==signature
                 end
                 isempty(points) && continue
                 cairo.scatter!(axis,[r.dimension*2^(0.025*(k-3.5)) for r in points],
-                    getproperty.(points,ratio);color=colors[k],marker=markers[k],markersize=7)
+                    getproperty.(points,ratio);color=colors[k],marker=markers[m],markersize=7)
             end
-            cairo.xlims!(axis,5,150)
+            cairo.xlims!(axis,1.8,150)
             cairo.ylims!(axis,lower,upper)
         end
         cairo.Label(figure[0,1:3],qualified)
         cairo.Legend(figure[2*length(comparisons)+1,1:3],
-            [cairo.MarkerElement(;color=colors[k],marker=markers[k]) for k in eachindex(routes)],
+            [cairo.LineElement(;color=colors[k],linewidth=2) for k in eachindex(routes)],
             labels;orientation=:horizontal,framevisible=false)
+        cairo.Legend(figure[2*length(comparisons)+2,1:3],
+            [cairo.MarkerElement(;color=:black,marker) for marker in markers],
+            ["Euclidean","Mixed","Degenerate","3D PGA","3D CGA"];
+            orientation=:horizontal,framevisible=false)
     else
         variants=["reference","D","W","R","G","DW","DR","DG","WR","WG","RG",
             "DWR","DWG","DRG","WRG","DWRG"]
