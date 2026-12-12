@@ -678,7 +678,7 @@ preflight_smoke = {dimension = 4, chain_length = 4, horizon = 1, corpus = "overl
 id = "E3"
 name = "3D geometric algebra libraries at Float32"
 contract = "cross_library"
-benchmark_grid = {precision = ["Float32"], scenario = ["garamon_direct", "garamon_workspace", "garamon_cpp", "gal", "versor", "klein"]}
+benchmark_grid = {precision = ["Float32"]}
 preflight_config = "config/cross_library_oracle_preflight.toml"
 preflight_adapter = "adapters/garamon_cross_library.jl"
 preflight_environment = "."

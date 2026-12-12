@@ -20,10 +20,10 @@ output_contract = "owned_all_coefficients_masks_0_3_5_6"
 dimension = [3]
 horizon = [1, 32, 1024]
 precision = ["Float16", "Float32", "Float64", "BigFloat"]
-scenario = ["garamon_direct", "garamon_workspace", "garamon_packed", "garamon_cpp", "gal", "versor", "klein"]
+scenario = ["garamon_direct", "garamon_prepared", "garamon_workspace", "garamon_packed", "garamon_cpp", "gal", "versor", "klein", "gatl", "gafro", "grassmann_jl"]
 
 [[case_constraints]]
-when = {scenario = "klein"}
+when = {scenario = ["klein", "gatl", "gafro", "grassmann_jl"]}
 require = {precision = "Float32"}
 
 [[case_constraints]]
@@ -31,7 +31,7 @@ when = {scenario = ["garamon_cpp", "gal", "versor"]}
 require = {precision = ["Float32", "Float64"]}
 
 [limits]
-max_cases = 84
+max_cases = 132
 samples = 31
 case_seconds = 900
 controller_rss_bytes = 4294967296

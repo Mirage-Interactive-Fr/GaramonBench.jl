@@ -47,7 +47,18 @@
         for row in bench if row["status"]=="runnable")
     @test all(row["benchmark_cases"]>1 for row in bench)
     @test Dict(row["id"]=>row["benchmark_cases"] for row in bench
-        if row["id"] in ("E3","C3","K4"))==Dict("E3"=>18,"C3"=>42,"K4"=>192)
+        if row["id"] in ("E3","C3","K4"))==Dict("E3"=>33,"C3"=>42,"K4"=>192)
+    ega3=only(filter(row->row["id"]=="E3",bench))
+    ega3_config=GaramonBench.technique_bench_config(ega3)
+    legacy_ega3=deepcopy(ega3_config)
+    legacy_ega3["grid"]["scenario"]=["garamon_direct","garamon_workspace","garamon_cpp",
+        "gal","versor","klein"]
+    added=expand_cases(GaramonBench._refinement_config(ega3,3;primary=legacy_ega3))
+    @test isempty(intersect(case_id.(expand_cases(legacy_ega3)),case_id.(added)))
+    for pattern in ("axis","staggered")
+        @test Set(c["scenario"] for c in added if c["operand_pattern"]==pattern)==
+            Set(ega3_config["grid"]["scenario"])
+    end
     grade=only(filter(row->row["id"]=="05",bench))
     xorjoin=only(filter(row->row["id"]=="06",bench))
     @test GaramonBench.technique_bench_config(grade)["grid"]["operation"]==["left"]

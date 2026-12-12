@@ -205,7 +205,9 @@ _technique_axis_meaning(key)=isempty(key) ? "no varying category" :
 
 const _CROSS_LIBRARY_LABELS=Dict("garamon_direct"=>"Garamon.jl direct",
     "garamon_workspace"=>"Garamon.jl workspace","garamon_packed"=>"Garamon.jl packed",
-    "garamon_cpp"=>"Garamon C++","gal"=>"GAL","versor"=>"Versor","klein"=>"Klein")
+    "garamon_cpp"=>"Garamon C++","gal"=>"GAL","versor"=>"Versor","klein"=>"Klein",
+    "gatl"=>"GATL","gafro"=>"gafro","grassmann_jl"=>"Grassmann.jl",
+    "garamon_prepared"=>"Garamon.jl prepared")
 const _CROSS_PRECISIONS=("Float16","Float32","Float64","BigFloat")
 
 _cross_precision_label(case) = case["precision"]=="BigFloat" ?
@@ -213,7 +215,13 @@ _cross_precision_label(case) = case["precision"]=="BigFloat" ?
 
 function _technique_caption_text(rows,parameters,total;id="")
     coverage=string(length(rows))*" of "*string(total)
-    if id in ("E3","C3")
+    if id=="E3"
+        return coverage*" cases have qualified Float32 timings. Columns match the operand support "*
+            "pattern and batch sizes. The top panels use the standard library routes and show median "*
+            "warm ns per product. The bottom panels divide each optimized Garamon.jl route by the "*
+            "standard Garamon.jl product on the same operands. The dashed line marks equality. "*
+            "Missing points have no qualified timing in this build."
+    elseif id=="C3"
         return coverage*" planned cases have qualified timing data. "*
             "The horizontal axis gives the number of products in a batch. "*
             "The vertical axis gives median warm nanoseconds per product "*
@@ -267,7 +275,54 @@ function _technique_caption_text(rows,parameters,total;id="")
     replace(caption,"_"=>"\\_")
 end
 
+function _draw_ega3_calibration(cairo,rows,parameters,total,destination)
+    colors=["#0072B2","#D55E00","#009E73","#88419D","#997300","#505F6D","#CC79A7","#00869B"]
+    markers=[:circle,:rect,:diamond,:utriangle,:dtriangle,:pentagon,:cross,:star5]
+    figure=cairo.Figure(size=(1440,940),fontsize=19)
+    scenario(row)=parameters[row.case_id]["scenario"]
+    horizon(row)=parameters[row.case_id]["horizon"]
+    ticks=([1,32,1024],["1","32","1024"])
+    for (column,(pattern,title)) in enumerate((("full","3 × 3 occupied coordinates"),
+            ("axis","1 × 1 occupied coordinates"),("staggered","2 × 2 occupied coordinates")))
+        points=filter(r->get(parameters[r.case_id],"operand_pattern","full")==pattern,rows)
+        for (i,routes) in enumerate((_E3_CALIBRATION_ROUTES,_E3_OPTIMIZED_ROUTES))
+            axis=cairo.Axis(figure[i,column];title=i==1 ? title : "",
+                xlabel="Products per batch",ylabel=i==1 ? "Median warm ns / product" :
+                    "Warm time / direct Garamon.jl",xscale=log2,yscale=log10,xticks=ticks)
+            cairo.xlims!(axis,0.7,1450)
+            measured=filter(r->scenario(r) in routes,points)
+            if isempty(measured)
+                cairo.ylims!(axis,(i==1 ? (1,10) : (0.5,2))...)
+                cairo.text!(axis,32,i==1 ? 3 : 1;text="Timing pending",align=(:center,:center))
+                continue
+            end
+            if i==2
+                lower,upper,_=_technique_ratio_limits(measured)
+                cairo.ylims!(axis,lower,upper)
+                axis.yticks[]=_technique_ratio_ticks(lower,upper)
+                cairo.hlines!(axis,[1.0];color=:black,linestyle=:dash)
+            end
+            for (j,route) in enumerate(routes)
+                subset=sort(filter(r->scenario(r)==route,measured);by=horizon)
+                isempty(subset) && continue
+                values=i==1 ? [r.median_ns/horizon(r) for r in subset] : getproperty.(subset,:time_ratio)
+                cairo.scatterlines!(axis,horizon.(subset),values;color=colors[j],marker=markers[j])
+            end
+        end
+    end
+    cairo.Label(figure[0,1:3],"EGA3 Float32 calibration — "*string(length(rows))*"/"*string(total)*" qualified cases")
+    for (i,routes) in enumerate((_E3_CALIBRATION_ROUTES,_E3_OPTIMIZED_ROUTES))
+        cairo.Legend(figure[2+i,1:3],
+            [cairo.MarkerElement(;color=colors[j],marker=markers[j]) for j in eachindex(routes)],
+            [_CROSS_LIBRARY_LABELS[route] for route in routes];
+            orientation=:horizontal,framevisible=false)
+    end
+    cairo.save(destination,figure)
+    destination
+end
+
 function _draw_campaign_extension(cairo,id,rows,parameters,total,destination)
+    id=="E3" && return _draw_ega3_calibration(cairo,rows,parameters,total,destination)
     colors=["#0072B2","#D55E00","#009E73","#88419D","#B58900","#505F6D"]
     cpp_rows=id=="K6" ? filter(r->!isnothing(_technique_cpp_ratio(r)),rows) : NamedTuple[]
     height=id=="K5" ? 1100 : !isempty(cpp_rows) ? 1360 : id in ("C3","K6") ? 760 : id=="K4" ? 700 : 525
@@ -275,10 +330,9 @@ function _draw_campaign_extension(cairo,id,rows,parameters,total,destination)
     qualified=string(length(rows))*"/"*string(total)*" qualified cases"
     scenario(row)=parameters[row.case_id]["scenario"]
     horizon(row)=parameters[row.case_id]["horizon"]
-    if id in ("E3","C3")
-        precs=id=="E3" ? ("Float32",) : _CROSS_PRECISIONS
-        order=id=="E3" ? ("garamon_direct","garamon_workspace","garamon_cpp","gal","versor","klein") :
-            ("garamon_direct","garamon_workspace","garamon_packed","garamon_cpp")
+    if id=="C3"
+        precs=_CROSS_PRECISIONS
+        order=("garamon_direct","garamon_workspace","garamon_packed","garamon_cpp")
         markers=[:circle,:rect,:diamond,:utriangle,:dtriangle,:pentagon]
         for (i,precision) in enumerate(precs)
             subset=filter(r->parameters[r.case_id]["precision"]==precision,rows)
@@ -299,9 +353,9 @@ function _draw_campaign_extension(cairo,id,rows,parameters,total,destination)
                     color=colors[j],marker=markers[j])
             end
         end
-        cairo.Label(figure[0,1:(id=="E3" ? 1 : 2)],"EGA3 — "*qualified;fontsize=22)
+        cairo.Label(figure[0,1:2],"EGA3 — "*qualified;fontsize=22)
         measured=findall(route->any(r->scenario(r)==route,rows),collect(order))
-        cairo.Legend(figure[1:cld(length(precs),2),id=="E3" ? 2 : 3],
+        cairo.Legend(figure[1:cld(length(precs),2),3],
             [cairo.MarkerElement(;color=colors[j],marker=markers[j]) for j in measured],
             [_CROSS_LIBRARY_LABELS[order[j]] for j in measured],"Library and route";
             framevisible=false)
@@ -543,7 +597,7 @@ function _draw_technique_plot(cairo,row,rows,parameters,total,destination;
 end
 
 function _publish_technique_plot(row,rows,parameters,total,figure_root;
-        budget_skips=NamedTuple[])
+        budget_skips=NamedTuple[],cpp_note="")
     mkpath(figure_root)
     figure=joinpath(figure_root,"plot_technique_"*row["id"]*".pdf")
     @eval import CairoMakie
@@ -555,10 +609,32 @@ function _publish_technique_plot(row,rows,parameters,total,figure_root;
         _publish_article_pdf(built,figure)
     end
     caption=joinpath(figure_root,"plot_technique_"*row["id"]*"_caption.tex")
-    _publish_article_text(_technique_caption_text(rows,parameters,total;id=row["id"]),caption)
+    _publish_article_text(_technique_caption_text(rows,parameters,total;id=row["id"])*cpp_note,caption)
     pending=joinpath(figure_root,"plot_technique_"*row["id"]*"_pending.tex")
     isfile(pending) && rm(pending)
     figure,caption
+end
+
+function _article_cpp_coverage_note(row,config,archives,cases)
+    isnothing(_cpp_reference_config(config)) && return ""
+    unsupported=sort!(unique(c["dimension"] for c in cases
+        if get(c,"dimension",0)>_CPP_REFERENCE_MAX_DIMENSION))
+    notes=isempty(unsupported) ? String[] : ["The native Garamon C++ adapter does not support dimensions "*
+        join(unsupported,", ")*" in this figure."]
+    limits=String[]
+    for root in unique(_cpp_reference_root(archive,row["id"]) for archive in archives)
+        directory=joinpath(root,"budget-limits")
+        isdir(directory) || continue
+        for path in readdir(directory;join=true)
+            occursin(r"^n\d+(?:-[a-z]+)?\.toml$",basename(path)) || continue
+            status=get(TOML.parsefile(path),"status","")
+            description=status=="too_slow" ? "warm-time cutoff" : "time limit"
+            push!(limits,splitext(basename(path))[1]*" ("*description*")")
+        end
+    end
+    isempty(limits) || push!(notes,"Garamon C++ comparisons stopped in "*join(unique(limits),", ")*
+        ". Qualified pairs already collected in those groups are retained.")
+    isempty(notes) ? "" : " "*join(notes," ")
 end
 
 function _refresh_technique_benchmark_article(row,config,archive;
@@ -603,14 +679,16 @@ function _refresh_technique_benchmark_article(row,config,archive;
     end
     _resume_write(joinpath(directory,"case_parameters.toml"),parameters)
     isempty(budget_skips) || write_csv(joinpath(directory,"budget_skips.csv"),budget_skips)
+    cpp_note=_article_cpp_coverage_note(row,config,[archive;additional_archives],cases)
     figure,caption=_publish_technique_plot(row,rows,parameters,length(cases),
-        figure_root;budget_skips)
+        figure_root;budget_skips,cpp_note)
     _resume_write(joinpath(directory,"provenance.toml"),Dict(
         "schema_version"=>1,"qualification"=>"isolated_completed_cases_oracle_and_baseline_passed",
         "technique"=>row["id"],"run_signature"=>signature,
         "mixed_source_revisions"=>get(manifest,"mixed_source_revisions",false),
         "execution_signatures"=>sort!(unique(r.execution_signature for r in rows)),
         "campaign_status"=>manifest["status"],"completed_cases"=>length(rows),
+        "cpp_coverage_note"=>cpp_note,
         "budget_skipped_cases"=>length(budget_skips),
         "total_cases"=>length(cases),"summary_sha256"=>_resume_sha(summary),
         "parameters_sha256"=>_resume_sha(joinpath(directory,"case_parameters.toml")),
@@ -857,7 +935,8 @@ function _refresh_retained_technique_figure(row,processed_root,figure_root;
         length(skips)==skip_count || error("retained resource exclusion count differs")
     end
     figure,caption=_publish_technique_plot(row,rows,parameters,
-        provenance["total_cases"],figure_root;budget_skips=skips)
+        provenance["total_cases"],figure_root;budget_skips=skips,
+        cpp_note=get(provenance,"cpp_coverage_note",""))
     merge!(provenance,Dict(
         "figure_sha256"=>_resume_sha(figure),"caption_sha256"=>_resume_sha(caption),
         "plot_renderer"=>_ARTICLE_PLOT_RENDERER,

@@ -77,9 +77,7 @@ end
     @test all(length(row["revision"])==40 && length(row["git_tree_sha1"])==40
               for row in catalogue)
     @test all(row["status"]=="ega3_vector_product_adapter_oracle_qualified"
-              for row in catalogue if row["name"] in ("gal","versor","klein"))
-    @test all(row["status"]=="source_only_adapter_and_oracle_not_qualified"
-              for row in catalogue if !(row["name"] in ("gal","versor","klein")))
+              for row in catalogue)
     @test all(startswith(row["artifact"],"ga_") for row in catalogue)
     @test_throws ArgumentError ensure_external_ga_source("unknown")
     root=ensure_external_ga_source("gatl")

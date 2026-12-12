@@ -26,6 +26,16 @@ function gb_generate_vectors(case,directory,rng)
     output_masks=sort!(unique([xor(a,b) for a in masks for b in masks]))
     positions=Dict(mask=>i for (i,mask) in enumerate(output_masks))
     coefficients=[(rand(rng,1:3,n),rand(rng,1:3,n)) for _ in 1:horizon]
+    pattern=get(case,"operand_pattern","full")
+    if pattern!="full"
+        n==3 && pattern in ("axis","staggered") || error("unknown vector operand pattern")
+        for (a,b) in coefficients
+            a[3]=b[1]=0
+            if pattern=="axis"
+                a[2]=b[3]=0
+            end
+        end
+    end
     expected=zeros(Int64,length(output_masks),horizon)
     for t in 1:horizon, i in 1:n, j in 1:n
         # Explicit vector-basis inversion; no Garamon sign/product helper.
@@ -55,7 +65,7 @@ function gb_prepare_vectors(fixture,case,directory;
         workspace=fixture.strategy=="workspace" ? ProductWorkspace(plan,inputs[1]...) : nothing
         batch=fixture.strategy=="packed" ?
             pack_product_batch(plan,first.(inputs),last.(inputs)) : nothing
-        positions=[something(findfirst(==(mask),plan.output_masks)) for mask in fixture.output_masks]
+        positions=[something(findfirst(==(mask),plan.output_masks),0) for mask in fixture.output_masks]
         return (;fixture,inputs,plan,workspace,batch,positions)
     end
     fixture.strategy=="direct" || error("unknown strategy")
@@ -75,7 +85,8 @@ function gb_execute_vectors(state)
     if f.strategy=="packed"
         values=run_packed_batch(state.batch)
         for t in 1:f.horizon, i in eachindex(state.positions)
-            output[i,t]=values[state.positions[i],t]
+            row=state.positions[i]
+            output[i,t]=iszero(row) ? zero(eltype(output)) : values[row,t]
         end
         return output
     end
@@ -93,7 +104,8 @@ function gb_execute_vectors(state)
         for t in 1:f.horizon
             values=run_product_values!(state.workspace,state.inputs[t]...)
             for i in eachindex(state.positions)
-                output[i,t]=values[state.positions[i]]
+                row=state.positions[i]
+                output[i,t]=iszero(row) ? zero(eltype(output)) : values[row]
             end
         end
     else

@@ -530,12 +530,9 @@ end
 function run_resumable_campaign(config;output,on_progress=nothing,baseline_cache_root=nothing,
                                 allow_source_changes::Bool=false,skip_memory_budget::Bool=false,
                                 dimension=nothing)
-    cases=expand_cases(config)
     backend=get(config["campaign"],"backend","")
     backend in ("perfchecker","benchmarktools","oracle_preflight") ||
         error("resumable campaign requires PerfChecker, BenchmarkTools or oracle preflight")
-    all(c->haskey(ADAPTERS,c["adapter"]),cases) ||
-        error("load every requested adapter before launch")
     output=abspath(output)
     if !isnothing(baseline_cache_root)
         backend=="benchmarktools" || error("shared baselines require BenchmarkTools")
@@ -544,6 +541,12 @@ function run_resumable_campaign(config;output,on_progress=nothing,baseline_cache
     end
     mkpath(output)
     _resume_lock(output) do
+        manifest_path=joinpath(output,"campaign.toml")
+        cases=isfile(manifest_path) ?
+            _technique_archived_cases(config,TOML.parsefile(manifest_path);archive=output) :
+            expand_cases(config)
+        all(c->haskey(ADAPTERS,c["adapter"]),cases) ||
+            error("load every requested adapter before launch")
         limits=get(config,"limits",Dict())
         manifest=_resume_prepare(output,config,cases,limits;allow_source_changes)
         backend=="benchmarktools" && _requeue_unmeasured_cases!(output,cases)
@@ -565,7 +568,10 @@ function run_resumable_campaign(config;output,on_progress=nothing,baseline_cache
                 "budget_skipped_ids"=>skipped,"pending_ids"=>pending()))
         isnothing(on_progress) || on_progress(output,completed,length(cases))
         try
-            for case in cases
+            execution_order=get(config["case_defaults"],"adapter","")=="garamon_cross_library" ?
+                sort(cases;by=c->(get(c,"operand_pattern","full"),
+                    c["scenario"] in _E3_OPTIMIZED_ROUTES,c["horizon"],c["scenario"])) : cases
+            for case in execution_order
                 id=case_id(case)
                 (id in completed || id in skipped) && continue
                 isnothing(dimension) || get(case,"dimension",0)==dimension || continue

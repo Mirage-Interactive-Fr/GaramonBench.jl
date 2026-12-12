@@ -306,27 +306,33 @@ is an unsupported case rather than a performance point.
 }
 \techniqueplot{C3}{Garamon vector products by coefficient precision}
 
-\techniqueguide{E3}{Figure~\ref{fig:technique-E3}: the common 3D workload across libraries}
-{This comparison uses the same inputs, batch sizes and four output
-coefficients as Figure~\ref{fig:technique-C3}, with all routes evaluated
-in \code{Float32}. It compares direct and workspace Garamon.jl, generated
-Garamon C++, GAL, Versor, and Klein. Klein implements 3D projective geometric
-algebra. Its route represents each Euclidean input as the normal of a plane
-through the origin, so the product is confined to the Euclidean
-subalgebra. Its \(e_{31}\) coefficient is negated to return \(e_{13}\).
-An integer coordinate oracle verifies the four coefficients for every
-request.}
+\techniqueguide{E3}{Figure~\ref{fig:technique-E3}: calibrating the same 3D geometric product across libraries}
+{The upper panels measure the standard \code{Float32} vector product in
+Garamon.jl, Garamon C++, GAL, Versor, Klein, GATL, gafro, and Grassmann.jl.
+All routes receive the same operands within each scenario and return
+owned coefficients in the order \(1,e_{12},e_{13},e_{23}\).
+Batches contain 1, 32, or 1,024 products. The inputs have all three
+coordinates occupied, one axis per operand, or overlapping two-coordinate
+supports \(\{1,2\}\) and \(\{2,3\}\). The full-support scenario matches
+the \code{Float32} workload in Figure~\ref{fig:technique-C3}.
+Klein uses Euclidean planes through the origin. gafro uses only the
+Euclidean directions of its conformal model. An integer coordinate
+oracle verifies each returned coefficient. The lower panels compare
+the prepared, workspace and packed Garamon.jl routes with its direct
+product on the same operands. The calibration applies to this shared
+product contract. Experiments with other operations need a matching
+reference of their own.}
 \techniqueworked{E3}{
 Each library receives matched 3D Float32 vector pairs. For
 \(e_1(e_1+e_3)=1+e_{13}\), the adapter must export the same scalar and
 ordered bivector components after converting its native conventions. An
 oracle checks values and signs before timings count.
 }{
-Compare complete 3D vector products on the common contract across Garamon.jl,
-Garamon C++ and the other available libraries. A 3D-only library contributes
-evidence for this workload and dimension.
+First read across the standard library routes for one support pattern
+and batch size. Then use the lower panel for that same input to see what
+Garamon.jl gains from preparation, reused buffers or packed batches.
 }
-\techniqueplot{E3}{Garamon.jl, Garamon C++, GAL, Versor and Klein in Float32}
+\techniqueplot{E3}{Float32 library calibration and Garamon.jl optimizations}
 
 \section{Workloads that must not be conflated}
 \paragraph{Reading the benchmark guides.}

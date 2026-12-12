@@ -314,6 +314,66 @@ end
 
 _cpp_reference_root(archive,id) = joinpath(dirname(dirname(archive)),"cpp-reference",id)
 
+struct CppReferenceLimit <: Exception
+    status::String
+    reason::String
+end
+Base.showerror(io::IO,exception::CppReferenceLimit)=print(io,exception.reason)
+
+function _cpp_reference_limit_path(output)
+    joinpath(dirname(output),"budget-limits",basename(output)*".toml")
+end
+
+_cpp_reference_implementation_hash() =
+    bytes2hex(sha256(vcat(read(@__FILE__),read(_CPP_REFERENCE_SOURCE))))
+
+function _cpp_reference_limit(output,config)
+    path=_cpp_reference_limit_path(output)
+    isfile(path) || return nothing
+    record=TOML.parsefile(path)
+    record["configuration_sha256"]==bytes2hex(sha256(canonical_toml(_resume_config(config)))) &&
+        get(record,"implementation_sha256","")==_cpp_reference_implementation_hash() &&
+        record["machine_sha256"]==_resume_machine()["sha256"] ? record : nothing
+end
+
+function _save_cpp_reference_limit(output,config,exception)
+    path=_cpp_reference_limit_path(output)
+    mkpath(dirname(path))
+    _resume_write(path,Dict("status"=>exception.status,"reason"=>exception.reason,
+        "configuration_sha256"=>bytes2hex(sha256(canonical_toml(_resume_config(config)))),
+        "implementation_sha256"=>_cpp_reference_implementation_hash(),
+        "machine_sha256"=>_resume_machine()["sha256"]))
+end
+
+function _cpp_reference_slow(row,julia_archive,output,id)
+    cpp_dir=joinpath(output,"cases",id)
+    reference_case=TOML.parsefile(joinpath(cpp_dir,"case.toml"))
+    julia_case=_cpp_reference_original(reference_case)
+    julia_dir=joinpath(julia_archive,"cases",case_id(julia_case))
+    all(isfile(joinpath(julia_dir,file)) for file in ("completion.toml","samples.csv","verdict.toml")) ||
+        return nothing
+    cpp_ns=median(_bench_warm_times(joinpath(cpp_dir,"samples.csv")))
+    cpp_ns>=100_000_000 || return nothing
+    julia_manifest=TOML.parsefile(joinpath(julia_archive,"campaign.toml"))
+    julia_config=_technique_archive_config(julia_archive)
+    julia_marker=_resume_verify_case(julia_dir,julia_case,julia_manifest["run_signature"],
+        julia_config["limits"]["samples"];backend="benchmarktools")
+    cpp_manifest=TOML.parsefile(joinpath(output,"campaign.toml"))
+    cpp_marker=TOML.parsefile(joinpath(cpp_dir,"completion.toml"))
+    _cpp_fixture_sources(Dict(),row,output,cpp_manifest,cpp_marker)==
+        _cpp_fixture_sources(Dict(),row,julia_archive,julia_manifest,julia_marker) || return nothing
+    samples=_bench_phase_times(joinpath(julia_dir,"samples.csv"),"baseline_warm")
+    if isempty(samples)
+        verdict=TOML.parsefile(joinpath(julia_dir,"verdict.toml"))
+        samples=TOML.parsefile(normpath(joinpath(julia_dir,verdict["baseline_cache_file"])))["time_ns"]
+    end
+    julia_ns=median(samples)
+    julia_ns>0 && cpp_ns>=100*julia_ns ?
+        CppReferenceLimit("too_slow","Validated batch "*id*" took "*
+            string(round(cpp_ns/julia_ns;sigdigits=3))*" times the same-input direct Garamon.jl baseline") :
+        nothing
+end
+
 function _cpp_reference_shards(config)
     reference=_cpp_reference_config(config)
     isnothing(reference) && return NamedTuple[]
@@ -332,17 +392,33 @@ function _cpp_reference_shards(config)
     shards
 end
 
-function _run_bounded_cpp_shard(row,shard,output,cache;allow_source_changes)
+function _run_bounded_cpp_shard(row,shard,output,cache,julia_archive;allow_source_changes)
     # Large native products may stay inside one foreign call past the normal
     # Julia case guard. Keep that call in a process the worker can stop.
     code="""
     using GaramonBench, TOML
-    config, adapter, output, cache, override = ARGS
+    config, adapter, output, cache, override, julia_archive, technique = ARGS
     config=TOML.parse(config)
     GaramonBench.include_technique_adapter(adapter,config)
     source=GaramonBench.ADAPTERS[config["case_defaults"]["reference_adapter"]]
     Base.invokelatest(GaramonBench._cpp_reference_register,source,cache)
-    Base.invokelatest(run_resumable_campaign,config;output,allow_source_changes=override=="true")
+    row=only(filter(r->r["id"]==technique,technique_smoke_plan()))
+    seen=Set{String}()
+    try
+        Base.invokelatest(run_resumable_campaign,config;output,allow_source_changes=override=="true",
+            on_progress=(archive,completed,total)->begin
+                for id in setdiff(completed,seen)
+                    push!(seen,id)
+                    length(completed)==total && break
+                    limit=GaramonBench._cpp_reference_slow(row,julia_archive,archive,id)
+                    isnothing(limit) || throw(limit)
+                end
+            end)
+    catch exception
+        exception isa GaramonBench.CppReferenceLimit || rethrow()
+        GaramonBench._save_cpp_reference_limit(output,config,exception)
+        exit(77)
+    end
     """
     julia=joinpath(Sys.BINDIR,Base.julia_exename())
     project=dirname(Base.active_project())
@@ -350,7 +426,7 @@ function _run_bounded_cpp_shard(row,shard,output,cache;allow_source_changes)
     adapter=joinpath(dirname(@__DIR__),row["adapter"])
     config=canonical_toml(shard.config)
     token=get(ENV,"GARAMONBENCH_WORKER_TOKEN",string(uuid4()))
-    command=`$julia --startup-file=no --threads=$threads --gcthreads=1 --project=$project -e $code $config $adapter $output $cache $(string(allow_source_changes))`
+    command=`$julia --startup-file=no --threads=$threads --gcthreads=1 --project=$project -e $code $config $adapter $output $cache $(string(allow_source_changes)) $julia_archive $(row["id"])`
     child=run(ignorestatus(Cmd(addenv(command,"GARAMONBENCH_WORKER_TOKEN"=>token);detach=true));wait=false)
     pid=getpid(child)
     own_group=Sys.islinux() && pid>0 && ccall(:getpgid,Cint,(Cint,),pid)==pid
@@ -366,8 +442,10 @@ function _run_bounded_cpp_shard(row,shard,output,cache;allow_source_changes)
                 heartbeat=stamp
                 deadline=time()+seconds
             end
-            time()<deadline || error("Garamon C++ exceeded the case time budget")
+            time()<deadline || throw(CppReferenceLimit("deadline_exceeded",
+                "Garamon C++ exceeded the case time budget"))
         end
+        child.exitcode==77 && return nothing
         success(child) || error("Garamon C++ worker failed with exit "*string(child.exitcode))
     finally
         if process_running(child)
@@ -381,7 +459,11 @@ end
 function _run_cpp_reference(row,config,archive,cache;allow_source_changes=false,dimension=nothing)
     shards=_cpp_reference_shards(config)
     isnothing(dimension) || filter!(s->only(s.config["grid"]["dimension"])==dimension,shards)
-    isempty(shards) && return Dict("status"=>"no_matching_contract","validated_cases"=>0)
+    dimensions=isnothing(dimension) ? get(config["grid"],"dimension",Int[]) : [dimension]
+    unsupported=_cpp_reference_config(config)===nothing ? Int[] :
+        filter(n->n>_CPP_REFERENCE_MAX_DIMENSION,dimensions)
+    isempty(shards) && return Dict("status"=>isempty(unsupported) ? "no_matching_contract" :
+        "unsupported_dimension","unsupported_dimensions"=>unsupported,"validated_cases"=>0)
     source=ADAPTERS[config["case_defaults"]["adapter"]]
     _cpp_reference_register(source,cache)
     results=Dict{String,Any}[]
@@ -389,16 +471,21 @@ function _run_cpp_reference(row,config,archive,cache;allow_source_changes=false,
         output=joinpath(_cpp_reference_root(archive,row["id"]),shard.name)
         record=Dict{String,Any}("group"=>shard.name,"planned_cases"=>shard.count)
         try
-            if only(shard.config["grid"]["dimension"])>=12 &&
+            if !isnothing(_cpp_reference_limit(output,shard.config))
+                merge!(record,_cpp_reference_limit(output,shard.config))
+            elseif only(shard.config["grid"]["dimension"])>=12 &&
                     !_completed_technique_archive(shard.config,output)
-                _run_bounded_cpp_shard(row,shard,output,cache;allow_source_changes)
+                _run_bounded_cpp_shard(row,shard,output,cache,archive;allow_source_changes)
+                limit=_cpp_reference_limit(output,shard.config)
+                isnothing(limit) ? (record["status"]="complete") : merge!(record,limit)
             else
                 Base.invokelatest(run_resumable_campaign,shard.config;output,allow_source_changes)
+                record["status"]="complete"
             end
-            record["status"]="complete"
         catch exception
             exception isa InterruptException && rethrow()
-            record["status"]="incomplete"
+            exception isa CppReferenceLimit && _save_cpp_reference_limit(output,shard.config,exception)
+            record["status"]=exception isa CppReferenceLimit ? exception.status : "incomplete"
             record["reason"]=failure_message(exception)
             @warn "Garamon C++ reference group incomplete" technique=row["id"] group=shard.name reason=record["reason"]
         end
@@ -409,6 +496,7 @@ function _run_cpp_reference(row,config,archive,cache;allow_source_changes=false,
         println("Technique ",row["id"]," Garamon C++ ",shard.name,": ",
             record["validated_cases"],"/",shard.count," validated reference cases")
     end
-    Dict("status"=>all(r->r["status"]=="complete",results) ? "complete" : "partial",
-        "validated_cases"=>sum(r["validated_cases"] for r in results),"groups"=>results)
+    Dict("status"=>all(r->r["status"]=="complete",results) && isempty(unsupported) ? "complete" : "partial",
+        "validated_cases"=>sum(r["validated_cases"] for r in results),"groups"=>results,
+        "unsupported_dimensions"=>unsupported)
 end

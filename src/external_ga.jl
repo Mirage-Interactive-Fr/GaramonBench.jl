@@ -46,9 +46,7 @@ function external_ga_candidates()
             "name"=>spec.name,"artifact"=>spec.artifact,
             "revision"=>spec.revision,"git_tree_sha1"=>string(hash),
             "proposed_contract"=>spec.proposed_contract,
-            "status"=>spec.name in ("gal", "versor", "klein") ?
-                "ega3_vector_product_adapter_oracle_qualified" :
-                "source_only_adapter_and_oracle_not_qualified",
+            "status"=>"ega3_vector_product_adapter_oracle_qualified",
             "installed"=>isfile(joinpath(Pkg.Artifacts.artifact_path(hash),
                 spec.directory,spec.marker)))
     end for spec in EXTERNAL_GA_SOURCES]
@@ -65,7 +63,9 @@ function ensure_external_ga_source(name::AbstractString)
     root
 end
 
-const _EXTERNAL_GA_NATIVE_ROUTES = ("gal", "versor", "klein", "garamon_cpp")
+const _EXTERNAL_GA_NATIVE_ROUTES = ("garamon_cpp","gal","versor","klein","gatl","gafro","grassmann_jl")
+const _E3_CALIBRATION_ROUTES = ("garamon_direct",_EXTERNAL_GA_NATIVE_ROUTES...)
+const _E3_OPTIMIZED_ROUTES = ("garamon_prepared","garamon_workspace","garamon_packed")
 
 function _external_ga_preflight_case(route)
     row=only(filter(r->r["id"]=="E3",technique_smoke_plan()))
@@ -114,10 +114,6 @@ function run_external_ga_preflight(output)
         sources[name]=result
         save("running")
     end
-    for spec in specs
-        spec.name in _EXTERNAL_GA_NATIVE_ROUTES && continue
-        native[spec.name]=Dict("status"=>"source_only")
-    end
     julia=joinpath(Sys.BINDIR,Base.julia_exename())
     project=dirname(@__DIR__)
     timeout=Sys.which("timeout")
@@ -132,7 +128,8 @@ function run_external_ga_preflight(output)
             continue
         end
         command=`$julia --startup-file=no --threads=1,0 --project=$project -e "using GaramonBench; GaramonBench._external_ga_preflight_case(only(ARGS))" $route`
-        isnothing(timeout) || (command=`$timeout --kill-after=5s 120s $command`)
+        seconds=route=="grassmann_jl" ? 240 : 120
+        isnothing(timeout) || (command=`$timeout --kill-after=5s $seconds $command`)
         command=addenv(command,"GARAMON_CPP_ROOT"=>nothing,"GARAMON_CPP_REVISION"=>nothing,
             "OPENBLAS_NUM_THREADS"=>"1","OMP_NUM_THREADS"=>"1")
         try
@@ -154,7 +151,7 @@ function run_external_ga_preflight(output)
         save("running")
     end
     verified=all(r->r["status"]=="verified",values(sources))
-    ready=all(r->r["status"] in ("oracle_passed","source_only"),values(native))
+    ready=all(r->r["status"]=="oracle_passed",values(native))
     save(verified && ready ? "passed" : "incomplete")
     report
 end

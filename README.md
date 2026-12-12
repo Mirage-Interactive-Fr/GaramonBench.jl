@@ -51,10 +51,9 @@ julia scripts/bench.jl --external-preflight
 ```
 
 The external preflight resolves and verifies every pinned external source
-with Julia's artifact manager. It builds and checks one Float32 EGA3 product
-for each scheduled native adapter (Garamon C++, GAL, Versor, Klein).
-GATL, gafro and Grassmann.jl are source-only entries, so their preflight
-checks artifact installation. No benchmark samples are collected. The
+with Julia's artifact manager. It checks one Float32 EGA3 product in
+Garamon C++, GAL, Versor, Klein, GATL, gafro and Grassmann.jl.
+No benchmark samples are collected. The
 progressive launcher runs this check after its initial PDF refresh and
 continues if a library fails. See `preflight/external-ga.toml` and the per-library
 logs for separate installation and adapter statuses.
@@ -248,8 +247,22 @@ path when resuming.
 
 The full launch includes three additional archives under `benchmark/`:
 
-- `E3` compares the same EGA3 vector product at Float32 in Garamon.jl,
-  Garamon C++, GAL, Versor and Klein. Klein uses planes through the origin.
+- `E3` calibrates the Float32 EGA3 geometric product with standard
+  Garamon.jl, Garamon C++, GAL, Versor, Klein, GATL, gafro and Grassmann.jl.
+  The optimized Julia routes compare against the standard Julia product
+  on the same input. The progressive launcher adds single-axis and
+  staggered two-coordinate inputs to the full-support cases and reuses
+  validated results from older E3 archives. Klein uses planes through the
+  origin. gafro uses vectors in the Euclidean subalgebra of its conformal
+  model. GATL's Clang compatibility edits are applied to a temporary copy
+  of the pinned headers. Grassmann uses its pinned artifact source in an
+  isolated Julia environment prepared once per worker.
+  At higher dimension, a Garamon C++ reference outside the supported
+  contract has no timing. Large compatible attempts are bounded. A
+  validated warm batch at least 100 times slower than direct Garamon.jl
+  and taking at least 100 ms stops the remaining cases in that C++ group.
+  Time limits and this stop reason are recorded under its reference
+  archive. Completed paired timings remain available.
 - `C3` sweeps Float16, Float32, Float64 and BigFloat for Garamon.jl, with
   Garamon C++ in the Float32 and Float64 panels. The `precision` axis and
   `bigfloat_bits` (default 256) are in

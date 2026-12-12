@@ -323,9 +323,16 @@ function run_technique_bench(preflight,output;ids=String[],
             "case_id"=>get(row,"case_id",""))
         directory=refinement ? joinpath(output,"_refinement",row["id"],string(dimension)) :
             joinpath(output,row["id"])
-        config=row["status"]!="runnable" ? nothing : refinement ? _refinement_config(row,dimension) :
-            isfile(joinpath(directory,"campaign.toml")) && !isnothing(dimension) ?
-                _technique_archive_config(directory) : technique_bench_config(row;benchmark_root=root)
+        config=if row["status"]!="runnable"
+            nothing
+        elseif isfile(joinpath(directory,"campaign.toml")) && (!isnothing(dimension) || row["id"]=="E3")
+            _technique_archive_config(directory)
+        elseif refinement
+            primary=_wave_config(row,joinpath(output,row["id"]))
+            _refinement_config(row,dimension;primary)
+        else
+            technique_bench_config(row;benchmark_root=root)
+        end
         isnothing(config) || (result["benchmark_cases"]=length(expand_cases(config)))
         if row["status"]!="runnable"
             result["status"]=row["status"]
@@ -393,7 +400,7 @@ function run_technique_bench(preflight,output;ids=String[],
             isnothing(dimension) || (result["article_status"]="wave_refresh")
         end
         if !isnothing(cpp_reference_cache) && result["status"] in ("complete","complete_with_budget_skips")
-            if !isempty(_cpp_reference_shards(config))
+            if !isnothing(_cpp_reference_config(config))
                 try
                     adapter=joinpath(root,row["adapter"])
                     if !(adapter in included)

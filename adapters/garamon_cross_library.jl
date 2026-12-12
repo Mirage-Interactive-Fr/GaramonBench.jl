@@ -3,12 +3,14 @@ haskey(ENV, "GARAMON_JULIA_ROOT") &&
 using Garamon, GaramonBench, Libdl
 
 include("julia_products_kernels.jl")
+isdefined(@__MODULE__,:gb_grassmann_build) || include("grassmann_jl_vector_product.jl")
 
 const GB_CROSS_VECTOR_SOURCE = joinpath(@__DIR__, "external_ga", "prepared_vector_product.cpp")
 const GB_JULIA_VECTOR_ROUTES = Dict("garamon_direct"=>"direct",
-    "garamon_workspace"=>"workspace", "garamon_packed"=>"packed")
+    "garamon_prepared"=>"prepared", "garamon_workspace"=>"workspace", "garamon_packed"=>"packed")
 const GB_NATIVE_VECTOR_ROUTES = Dict("gal"=>("GB_GAL","public"),
     "versor"=>("GB_VERSOR","include"), "klein"=>("GB_KLEIN","public"),
+    "gatl"=>("GB_GATL","cpp/include"), "gafro"=>("GB_GAFRO","src"),
     "garamon_cpp"=>("GB_GARAMON_CPP",""))
 const GB_CROSS_TYPES = Dict("Float16"=>Float16,"Float32"=>Float32,
     "Float64"=>Float64,"BigFloat"=>BigFloat)
@@ -19,11 +21,13 @@ function gb_cross_vector_generate(case, directory, rng)
     case["signature"] == "positive" || error("comparison requires Euclidean metric")
     route = case["scenario"]
     haskey(GB_JULIA_VECTOR_ROUTES,route) || haskey(GB_NATIVE_VECTOR_ROUTES,route) ||
+        route=="grassmann_jl" ||
         error("unknown library")
     precision = case["precision"]
     haskey(GB_CROSS_TYPES,precision) || error("unsupported comparison precision")
-    if haskey(GB_NATIVE_VECTOR_ROUTES,route)
-        supported = route == "klein" ? ("Float32",) : ("Float32","Float64")
+    if route in GaramonBench._EXTERNAL_GA_NATIVE_ROUTES
+        supported = route in ("klein","gatl","gafro","grassmann_jl") ?
+            ("Float32",) : ("Float32","Float64")
         precision in supported || error("unsupported precision for "*route)
     end
     precision=="BigFloat" && !(64 <= case["bigfloat_bits"] <= 4096) &&
@@ -58,8 +62,28 @@ function gb_generate_cpp_ega3(directory,toolchain)
     (; includes=[include_dir,eigen_include], revision)
 end
 
+function gb_gatl_clang_headers(root,directory)
+    # Keep the artifact intact. These pinned headers contain three frontend
+    # errors in utility code, outside the geometric-product implementation.
+    include_root=joinpath(directory,"gatl-include")
+    cp(joinpath(root,"cpp","include"),include_root)
+    for (header,original,corrected) in (
+        ("core/type_traits_extension.hpp","return { std::get<Indices>(std::move(tuple))... };",
+            "return std::tuple{ std::get<Indices>(std::move(tuple))... };"),
+        ("core/rules.hpp","nullptr_t //","std::nullptr_t //"),
+        ("extra/write.hpp","os << c<0>;","os << 0;"))
+        path=joinpath(include_root,"gatl","ga",header)
+        source=read(path,String)
+        occursin(original,source) || error("GATL compatibility edit no longer matches "*header)
+        chmod(path,0o644)
+        write(path,replace(source,original=>corrected))
+    end
+    include_root
+end
+
 function gb_cross_vector_build(fixture, case, directory)
     route = case["scenario"]
+    route=="grassmann_jl" && return gb_grassmann_build(fixture,case,directory)
     scalar_type = GB_CROSS_TYPES[case["precision"]]
     bits = scalar_type === BigFloat ? case["bigfloat_bits"] : 0
     haskey(GB_JULIA_VECTOR_ROUTES,route) && return (;fixture,route,scalar_type,bits,
@@ -70,16 +94,20 @@ function gb_cross_vector_build(fixture, case, directory)
         (;includes,revision) = gb_generate_cpp_ega3(directory,toolchain)
     else
         root = GaramonBench.ensure_external_ga_source(route)
-        includes = [joinpath(root,subdirectory)]
+        includes = [route == "gatl" ? gb_gatl_clang_headers(root,directory) :
+            joinpath(root,subdirectory)]
+        route == "gafro" && push!(includes,toolchain.eigen_include)
         revision = only(row["revision"] for row in GaramonBench.external_ga_candidates()
             if row["name"] == route)
     end
     flags = ["-D"*definition; "-I".*includes]
     scalar_type == Float32 && push!(flags,"-DGB_FLOAT32")
     route == "klein" && push!(flags,"-msse4.1")
+    route == "gafro" && Sys.islinux() && push!(flags,"-Wl,-z,defs")
     library_path = joinpath(directory,"libgb_"*route*".so")
     compiler = toolchain.cxx
-    command = `$compiler -std=c++17 -O3 -fno-fast-math -ffp-contract=off -Wno-deprecated-literal-operator -fPIC -shared $flags $GB_CROSS_VECTOR_SOURCE -o $library_path`
+    standard = route == "gafro" ? "-std=c++20" : "-std=c++17"
+    command = `$compiler $standard -O3 -fno-fast-math -ffp-contract=off -Wno-deprecated-literal-operator -fPIC -shared $flags $GB_CROSS_VECTOR_SOURCE -o $library_path`
     gb_cross_build_command(command,route*" adapter compilation")
     (;fixture,route,scalar_type,bits,library_path,source_revision=revision)
 end
@@ -89,6 +117,7 @@ function gb_cross_precision(f,bits)
 end
 
 function gb_cross_vector_prepare(built, case, directory)
+    built.route=="grassmann_jl" && return gb_grassmann_prepare(built,case,directory)
     f, T = built.fixture, built.scalar_type
     julia_state = gb_cross_precision(built.bits) do
         gb_prepare_vectors(f,case,directory;scalar_type=T)
@@ -126,9 +155,11 @@ function gb_cross_execute_native(::Type{F},state) where {F<:Union{Float32,Float6
     output
 end
 
-gb_cross_vector_execute(state) = isnothing(state.library) ?
-    gb_cross_precision(()->gb_execute_vectors(state.julia_state),state.bits) :
-    gb_cross_execute_native(state.scalar_type,state)
+function gb_cross_vector_execute(state)
+    state.route=="grassmann_jl" && return gb_grassmann_execute(state)
+    isnothing(state.library) ? gb_cross_precision(()->gb_execute_vectors(state.julia_state),state.bits) :
+        gb_cross_execute_native(state.scalar_type,state)
+end
 
 gb_cross_vector_baseline(state) =
     gb_cross_precision(()->gb_execute_vectors_baseline(state.julia_state),state.bits)

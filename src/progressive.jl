@@ -8,7 +8,8 @@ const _REFINEMENT_DIMENSIONS = Dict(
     "21"=>[6,7,8,9,10,11,12,16,24,32,48,64],
     "35"=>[2,3,4,6,8,12,16,24,32,48,64],
     "38"=>[2,3,4,6,8,10,12,16,24,32,48,64,65,96,128,129],
-    "K5"=>[16,24,32], "K6"=>[6,8,12,16,24,32,48,64,65,96,128,129])
+    "K5"=>[16,24,32], "K6"=>[6,8,12,16,24,32,48,64,65,96,128,129],
+    "E3"=>[3])
 const _COLD_PRIORITY = Set(["01","05","06","08","09","14","15","16","17","19",
     "21","35","38","C3","E3"])
 
@@ -20,10 +21,24 @@ function _refinement_archives(output,id)
     isdir(root) ? filter(path->isfile(joinpath(path,"campaign.toml")),readdir(root;join=true)) : String[]
 end
 
-function _refinement_config(row,n)
+function _refinement_config(row,n;primary=nothing)
     config=technique_bench_config(row)
     grid=config["grid"]
     grid["dimension"]=[n]
+    if row["id"]=="E3"
+        # Full-support cases in an older archive retain their original
+        # identities. Only the missing routes are added for that support.
+        grid["operand_pattern"]=["axis","staggered"]
+        missing_routes=isnothing(primary) ? String[] :
+            setdiff(grid["scenario"],primary["grid"]["scenario"])
+        if !isempty(missing_routes)
+            pushfirst!(grid["operand_pattern"],"full")
+            push!(config["case_constraints"],Dict("when"=>Dict("operand_pattern"=>"full"),
+                "require"=>Dict("scenario"=>missing_routes)))
+        end
+        config["limits"]["max_cases"]=prod(length,values(grid))
+        return config
+    end
     grid["seed"]=[20261215,20261216,20261217]
     haskey(grid,"horizon") && (grid["horizon"]=filter(h->h<=32,grid["horizon"]))
     if row["id"]=="38"
@@ -94,7 +109,8 @@ function _wave_jobs(rows,output)
         for (refinement,dimensions) in ((false,keys(original)),(true,union(extra_dimensions,resumed_dimensions)))
             for n in dimensions
                 directory=refinement ? _refinement_directory(output,id,n) : archive
-                selected=refinement ? _refinement_config(row,n) : config
+                selected=refinement ? (isfile(joinpath(directory,"campaign.toml")) ?
+                    _technique_archive_config(directory) : _refinement_config(row,n;primary=config)) : config
                 cases=refinement ? expand_cases(selected) : original[n]
                 isempty(cases) && continue
                 nearest=isempty(costs) ? nothing : argmin(d->abs(n-d),sort!(collect(keys(costs))))
@@ -118,9 +134,14 @@ function _wave_complete(job;cpp=false)
     unresolved=Set(status["pending_ids"])
     all(c->get(c,"dimension",0)!=job.n || case_id(c) ∉ unresolved,expand_cases(job.config)) ||
         return false
-    !cpp || all(_completed_technique_archive(s.config,
-        joinpath(_cpp_reference_root(job.archive,job.id),s.name))
+    !cpp || all(_cpp_reference_shard_finished(s,job.archive,job.id)
         for s in _cpp_reference_shards(job.config) if only(s.config["grid"]["dimension"])==job.n)
+end
+
+function _cpp_reference_shard_finished(shard,archive,id)
+    output=joinpath(_cpp_reference_root(archive,id),shard.name)
+    !isnothing(_cpp_reference_limit(output,shard.config)) ||
+        _completed_technique_archive(shard.config,output)
 end
 
 function _progressive_refresh(output)
