@@ -142,9 +142,8 @@ register_adapter!(BenchmarkAdapter(
     baseline_prepare=state->k4_prepare(state.fixture,"reference"),
     baseline_execute=k4_execute,
     baseline_name="Garamon.jl sparse expanded bivector, direct products, matrix rotation",
-    baseline_scenario=(state,case)->Dict("dimension"=>case["dimension"],
-        "horizon"=>case["horizon"],"seed"=>case["seed"],
-        "corpus"=>get(case,"corpus","original")),
+    baseline_scenario=(state,case)->Dict(key=>case[key] for key in
+        ("dimension","horizon","seed","corpus") if haskey(case,key)),
     baseline_output_identity=result->bytes2hex(sha256(join(vec(result),","))),
     contract="owned exact coefficients of a grade-two blade after two reflections and two rotations",
     capabilities=Dict("oracle"=>"independent rational vector reflections, plane rotations, and minors",

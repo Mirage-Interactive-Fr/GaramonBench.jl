@@ -303,6 +303,9 @@ function _draw_campaign_extension(cairo,id,rows,parameters,total,destination)
     elseif id=="K6"
         lower,upper,_=_technique_ratio_limits(rows)
         routes=("direct","dense","prepared","workspace","dense-workspace","xor")
+        markers=[:circle,:rect,:diamond,:utriangle,:dtriangle,:pentagon]
+        labels=["Direct sparse","Direct dense","Prepared plan","Sparse workspace",
+            "Dense workspace","XOR queries"]
         for (i,operation) in enumerate(("geometric","left")), (j,q) in enumerate((1,4,16))
             axis=cairo.Axis(figure[i,j];
                 title=(operation=="left" ? "Left contraction" : "Geometric product")*
@@ -318,14 +321,15 @@ function _draw_campaign_extension(cairo,id,rows,parameters,total,destination)
                 end
                 isempty(points) && continue
                 cairo.scatter!(axis,[r.dimension*2^(0.025*(k-3.5)) for r in points],
-                    getproperty.(points,:time_ratio);color=colors[k],markersize=7)
+                    getproperty.(points,:time_ratio);color=colors[k],marker=markers[k],markersize=7)
             end
             cairo.xlims!(axis,5,150)
             cairo.ylims!(axis,lower,upper)
         end
         cairo.Label(figure[0,1:3],qualified)
-        cairo.Legend(figure[3,1:3],[cairo.MarkerElement(color=colors[k]) for k in eachindex(routes)],
-            collect(routes);orientation=:horizontal,framevisible=false)
+        cairo.Legend(figure[3,1:3],
+            [cairo.MarkerElement(;color=colors[k],marker=markers[k]) for k in eachindex(routes)],
+            labels;orientation=:horizontal,framevisible=false)
     else
         variants=["reference","D","W","R","G","DW","DR","DG","WR","WG","RG",
             "DWR","DWG","DRG","WRG","DWRG"]
