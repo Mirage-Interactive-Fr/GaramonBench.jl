@@ -640,6 +640,40 @@ preflight_adapter = "adapters/garamon_k4_interactions.jl"
 preflight_environment = "."
 preflight_smoke = {dimension = 3, horizon = 1, scenario = "DWRG"}
 
+[[combination]]
+id = "K5"
+name = "Bivector hybrid follow-up"
+techniques = ["01", "09", "17", "38"]
+contract = "interaction"
+source_repository = "benchmark"
+source = "adapters/garamon_k4_interactions.jl"
+test = "test/techniques.jl"
+preflight_config = "config/k5_bivector_followup.toml"
+preflight_adapter = "adapters/garamon_k4_interactions.jl"
+preflight_environment = "."
+preflight_smoke = {dimension = 4, horizon = 1, corpus = "localized", scenario = "DWRG"}
+
+[[combination]]
+id = "K6"
+name = "Product query crossover"
+techniques = ["01", "05", "06", "08", "09"]
+contract = "interaction"
+source_repository = "benchmark"
+source = "adapters/garamon_product_followup.jl"
+test = "test/techniques.jl"
+preflight_config = "config/k6_product_followup.toml"
+preflight_adapter = "adapters/garamon_product_followup.jl"
+preflight_environment = "."
+preflight_smoke = {dimension = 8, horizon = 1, product_kind = "left", query_count = 4, scenario = "dense-workspace"}
+
+[[followup]]
+id = "U1"
+name = "Pfaffian scalar chain follow-up"
+preflight_config = "config/u1_pfaffian_followup.toml"
+preflight_adapter = "adapters/garamon_pfaffian_scalar.jl"
+preflight_environment = "."
+preflight_smoke = {dimension = 4, chain_length = 4, horizon = 1, corpus = "overlapping", scenario = "pfaffian"}
+
 [[comparison]]
 id = "E3"
 name = "3D geometric algebra libraries at Float32"

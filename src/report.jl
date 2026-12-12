@@ -178,7 +178,7 @@ end
 _technique_cpp_ratio(row)=get(row,:cpp_time_ratio,nothing)
 
 const _TECHNIQUE_PLOT_AXES=("strategy","support","grade_pair","trace",
-    "scenario","structure","horizon","request_index","operation","signature","family","capacity_plans",
+    "scenario","corpus","chain_length","structure","horizon","request_index","operation","signature","family","capacity_plans",
     "eviction_exponent","frequency_slots","draw_seed")
 
 const _TECHNIQUE_AXIS_MEANING=Dict(
@@ -187,6 +187,8 @@ const _TECHNIQUE_AXIS_MEANING=Dict(
     "grade_pair"=>"grades of the two operands",
     "trace"=>"order of cache-context requests",
     "scenario"=>"workload sequence",
+    "corpus"=>"pattern of active vector coordinates",
+    "chain_length"=>"number of vectors in the ordered product",
     "structure"=>"whether expression nodes are shared or distinct",
     "horizon"=>"number of requests in the episode",
     "request_index"=>"starting context in the catalogue request sequence",
@@ -219,12 +221,18 @@ function _technique_caption_text(rows,parameters,total;id="")
             (id=="C3" ? "Panels separate precisions and have independent vertical scales. " : "")*
             "Colors identify the library and "*
             "route. Missing points have no qualified timing in this build."
-    elseif id=="K4"
+    elseif id in ("K4","K5")
         return coverage*" planned cases have qualified timing data. "*
             "The horizontal axis lists the enabled techniques. Each point is the median warm "*
             "time relative to the reference on the same input and seed. The dashed line "*
-            "marks equal time. Separate panels distinguish the two batch sizes, and colors "*
-            "identify dimensions. Points sharing a configuration can come from either seed."
+            "marks equal time. Panels distinguish the batch sizes"*
+            (id=="K5" ? " and input support patterns" : "")*
+            ", and colors identify dimensions. Points sharing a configuration come from different seeds."
+    elseif id=="K6"
+        return coverage*" planned cases have qualified timing data. Panels distinguish the operation "*
+            "and the number of requested coefficients. Color identifies the execution route. "*
+            "The same dimension and route can contain several seeds, input supports and batch "*
+            "sizes. The dashed line marks equality with the same-input direct sparse reference."
     end
     color_key,marker_key=_technique_plot_axes(rows,parameters)
     cases=[parameters[r.case_id] for r in rows]
@@ -257,7 +265,7 @@ end
 
 function _draw_campaign_extension(cairo,id,rows,parameters,total,destination)
     colors=["#0072B2","#D55E00","#009E73","#88419D","#B58900","#505F6D"]
-    height=id=="C3" ? 760 : id=="K4" ? 700 : 525
+    height=id=="K5" ? 1100 : id in ("C3","K6") ? 760 : id=="K4" ? 700 : 525
     figure=cairo.Figure(size=(1200,height),fontsize=20)
     qualified=string(length(rows))*"/"*string(total)*" qualified cases"
     scenario(row)=parameters[row.case_id]["scenario"]
@@ -292,27 +300,59 @@ function _draw_campaign_extension(cairo,id,rows,parameters,total,destination)
             [cairo.MarkerElement(;color=colors[j],marker=markers[j]) for j in measured],
             [_CROSS_LIBRARY_LABELS[order[j]] for j in measured],"Library and route";
             framevisible=false)
+    elseif id=="K6"
+        lower,upper,_=_technique_ratio_limits(rows)
+        routes=("direct","dense","prepared","workspace","dense-workspace","xor")
+        for (i,operation) in enumerate(("geometric","left")), (j,q) in enumerate((1,4,16))
+            axis=cairo.Axis(figure[i,j];
+                title=(operation=="left" ? "Left contraction" : "Geometric product")*
+                    " | "*string(q)*" coefficients",
+                xlabel="Algebra dimension",ylabel=j==1 ? "Warm time / reference" : "",
+                yscale=log10,yticks=_technique_ratio_ticks(lower,upper),xscale=log2,
+                xticks=([6,8,12,16,65,129],["6","8","12","16","65","129"]))
+            cairo.hlines!(axis,[1.0];color=:black,linestyle=:dash)
+            for (k,route) in enumerate(routes)
+                points=filter(rows) do row
+                    p=parameters[row.case_id]
+                    p["product_kind"]==operation && p["query_count"]==q && scenario(row)==route
+                end
+                isempty(points) && continue
+                cairo.scatter!(axis,[r.dimension*2^(0.025*(k-3.5)) for r in points],
+                    getproperty.(points,:time_ratio);color=colors[k],markersize=7)
+            end
+            cairo.xlims!(axis,5,150)
+            cairo.ylims!(axis,lower,upper)
+        end
+        cairo.Label(figure[0,1:3],qualified)
+        cairo.Legend(figure[3,1:3],[cairo.MarkerElement(color=colors[k]) for k in eachindex(routes)],
+            collect(routes);orientation=:horizontal,framevisible=false)
     else
         variants=["reference","D","W","R","G","DW","DR","DG","WR","WG","RG",
             "DWR","DWG","DRG","WRG","DWRG"]
         lower,upper,_=_technique_ratio_limits(rows)
-        for (i,batch) in enumerate((1,32))
-            axis=cairo.Axis(figure[i,1];title="Batch of "*string(batch)*" — "*qualified,
-                xlabel=i==2 ? "Enabled techniques" : "",
+        panels=id=="K5" ? [(h,c) for c in ("broad","localized") for h in (1,16)] :
+            [(h,"original") for h in (1,32)]
+        dimensions=id=="K5" ? (4,8,10,12) : (3,5,8)
+        for (i,(batch,corpus)) in enumerate(panels)
+            axis=cairo.Axis(figure[i,1];title=(id=="K5" ? uppercasefirst(corpus)*" | " : "")*
+                "Batch of "*string(batch)*" — "*qualified,
+                xlabel=i==length(panels) ? "Enabled techniques" : "",
                 ylabel="Warm time / reference",yscale=log10,
                 xticks=(eachindex(variants),[ "Ref."; variants[2:end]]),
                 yticks=_technique_ratio_ticks(lower,upper),xgridvisible=false)
             cairo.hlines!(axis,[1.0];color=:black,linestyle=:dash)
-            for (j,n) in enumerate((3,5,8))
-                points=filter(r->r.dimension==n && horizon(r)==batch,rows)
+            panel_rows=filter(r->horizon(r)==batch &&
+                get(parameters[r.case_id],"corpus","original")==corpus,rows)
+            for (j,n) in enumerate(dimensions)
+                points=filter(r->r.dimension==n,panel_rows)
                 isempty(points) && continue
                 x=[findfirst(==(scenario(r)),variants)+0.14*(j-2) for r in points]
                 cairo.scatter!(axis,x,getproperty.(points,:time_ratio);
-                    color=colors[j],marker=[:circle,:rect,:diamond][j],label="n = "*string(n))
+                    color=colors[j],marker=[:circle,:rect,:diamond,:utriangle][j],label="n = "*string(n))
             end
             cairo.xlims!(axis,0.5,length(variants)+0.5)
             cairo.ylims!(axis,lower,upper)
-            any(r->horizon(r)==batch,rows) &&
+            !isempty(panel_rows) &&
                 cairo.Legend(figure[i,2],axis,"Dimension";framevisible=false)
         end
     end
@@ -400,7 +440,7 @@ end
 function _draw_technique_plot(cairo,row,rows,parameters,total,destination;
                                        budget_skips=NamedTuple[])
     isempty(rows) && error("no qualified technique cases to plot")
-    row["id"] in ("E3","C3","K4") &&
+    row["id"] in ("E3","C3","K4","K5","K6") &&
         return _draw_campaign_extension(cairo,row["id"],rows,parameters,total,destination)
     lower,upper,exclusion_y=_technique_ratio_limits(rows;
         has_exclusions=!isempty(budget_skips))

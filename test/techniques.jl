@@ -30,19 +30,19 @@
     @test matrix[("01","25")]=="C12"
     @test matrix[("25","01")]=="C12"
     smoke=technique_smoke_plan()
-    @test length(smoke)==51
-    @test count(row->row["status"]=="runnable",smoke)==51
+    @test length(smoke)==54
+    @test count(row->row["status"]=="runnable",smoke)==54
     @test count(row->row["status"]=="adapter_missing",smoke)==0
     @test count(row->row["status"]=="research_not_implemented",smoke)==0
     runnable=filter(row->row["status"]=="runnable",smoke)
-    @test length(unique(row["case_id"] for row in runnable))==51
-    @test Set(row["id"] for row in runnable if row["kind"]=="combination")==Set(["K1","K3","K4"])
+    @test length(unique(row["case_id"] for row in runnable))==54
+    @test Set(row["id"] for row in runnable if row["kind"]=="combination")==Set(["K1","K3","K4","K5","K6"])
     @test Set(row["id"] for row in runnable if row["kind"]=="comparison")==Set(["E3","C3"])
     @test only(filter(row->row["id"]=="27",runnable))["threads"]==4
     @test only(filter(row->row["id"]=="29",runnable))["environment"]=="gpu"
     bench=technique_bench_plan()
-    @test length(bench)==51
-    @test count(row->row["status"]=="runnable",bench)==51
+    @test length(bench)==54
+    @test count(row->row["status"]=="runnable",bench)==54
     @test all(row["benchmark_cases"]>=1 && row["benchmark_backend"]=="BenchmarkTools"
         for row in bench if row["status"]=="runnable")
     @test all(row["benchmark_cases"]>1 for row in bench)
@@ -85,7 +85,7 @@
         @test only(catalog.scenarios).id==row["case_id"]
         push!(profile_cases,plan["case_id"])
     end
-    @test length(unique(profile_cases))==51
+    @test length(unique(profile_cases))==54
     requests=Dict(row["id"]=>technique_profile_request(row) for row in runnable)
     @test requests["02"]["limits"]["profile_episode_repetitions"]==4096
     @test requests["03"]["limits"]["profile_repetitions"]==100

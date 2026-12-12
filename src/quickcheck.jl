@@ -1,5 +1,6 @@
 _registered_benchmark_entries(registry) = vcat(registry["technique"],
-    get(registry,"combination",Any[]),get(registry,"comparison",Any[]))
+    get(registry,"combination",Any[]),get(registry,"comparison",Any[]),
+    get(registry,"followup",Any[]))
 
 """One representative oracle case per registered technique, including an
 explicit status for every roadmap entry. This is a fast screen, not full P1.

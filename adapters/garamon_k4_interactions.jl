@@ -6,10 +6,23 @@ const K4Scalar = Rational{BigInt}
 
 function k4_generate(case,directory,rng)
     n, horizon = case["dimension"], case["horizon"]
-    3 <= n <= 8 && 1 <= horizon <= 32 || error("K4 fixture budget")
+    corpus=get(case,"corpus","original")
+    upper_dimension=corpus=="original" ? 8 : 12
+    3 <= n <= upper_dimension && 1 <= horizon <= 32 || error("bivector fixture budget")
     normals = K4Scalar.(rand(rng,1:3,n,2))
     rotations = [(1,2,3//5,4//5),(2,n,5//13,12//13)]
     factors = [K4Scalar.(rand(rng,-3:3,n,2)) for _ in 1:horizon]
+    if corpus=="localized"
+        # Keep the input and both reflection normals within a small set of
+        # coordinates. The two rotations can still spread those coefficients.
+        directions=[1,3,n]
+        for i in setdiff(1:n,directions)
+            normals[i,:].=0
+            for input in factors
+                input[i,:].=0
+            end
+        end
+    end
     indices = [(i,j) for i in 1:n-1 for j in i+1:n]
     masks = [(UInt64(1)<<(i-1)) | (UInt64(1)<<(j-1)) for (i,j) in indices]
     expected = Matrix{K4Scalar}(undef,length(indices),horizon)
@@ -130,7 +143,8 @@ register_adapter!(BenchmarkAdapter(
     baseline_execute=k4_execute,
     baseline_name="Garamon.jl sparse expanded bivector, direct products, matrix rotation",
     baseline_scenario=(state,case)->Dict("dimension"=>case["dimension"],
-        "horizon"=>case["horizon"],"seed"=>case["seed"]),
+        "horizon"=>case["horizon"],"seed"=>case["seed"],
+        "corpus"=>get(case,"corpus","original")),
     baseline_output_identity=result->bytes2hex(sha256(join(vec(result),","))),
     contract="owned exact coefficients of a grade-two blade after two reflections and two rotations",
     capabilities=Dict("oracle"=>"independent rational vector reflections, plane rotations, and minors",

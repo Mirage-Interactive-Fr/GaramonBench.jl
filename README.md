@@ -77,6 +77,41 @@ technique 38's validated measurements. The launch report records
 `excluded_ids = ["38"]`. Omit `--exclude-ids` on a later launch to include it
 again. Several IDs can be listed with commas.
 
+### First benchmark triage
+
+The December 12 article contains qualified warm timings for 39 of 51 slots.
+Keep dense storage (01), reusable workspaces (09), and factored bivector
+reflections (17) for the workloads on which they were measured. Keep the
+exact grade filter (05) and XOR queries (06) as specialized candidates.
+The benchmark controls (02, C3 and E3) remain available for calibration and
+library comparisons.
+
+Park targeted recursion (04), the three-way join (07), the four cache
+policies (10--13), weighted ZDDs (20), and the current analytic selector
+(26) for this selection round. The catalogue (15) is deferred to a study
+of cold execution. The approximate route (25) requires its own accuracy
+criterion. Keep the other candidates open when there are measured gains
+in some cases or qualifying timings are still pending.
+
+The continuation script runs the three new follow-ups and resumes the Garamon
+C++ and external library comparisons against the existing archive. Each
+follow-up has a separate case grid and keeps the original measurements.
+
+~~~sh
+julia scripts/bench.jl --allow-source-changes --ids=K5,K6,U1,C3,E3
+~~~
+
+- K5 repeats all sixteen bivector combinations on broad and localized
+  inputs, with three new seeds and dimensions up to 12.
+- K6 varies the number of requested coefficients and compares dense and
+  sparse products, prepared plans, workspace reuse and targeted queries.
+- U1 checks the scalar Pfaffian on less regular chains in exact rational
+  arithmetic, with and without precomputed contractions.
+
+Use the paired samples and setup stages to decide whether an extra technique
+earns its place. Compare it with the simpler variant on identical cases,
+and examine both warm execution and a complete episode including setup.
+
 ### Memory-limited cases and terminated workers
 
 To install updates and restart from zero, first stop the previous campaign.
@@ -441,7 +476,7 @@ complete `benchmark/` directory, including `_baselines/`, to preserve these
 references. Routes without a proved common input identity retain separate
 baseline measurements.
 Inspect `technique_bench_plan()` for route case counts before starting a large
-campaign. The article currently has 51 result slots, one per scheduled route.
+campaign. The article currently has 54 result slots, one per scheduled route.
 Preflight cards fill empty slots temporarily; only qualified completed
 performance data from the dedicated machine may replace them with benchmark
 figures.

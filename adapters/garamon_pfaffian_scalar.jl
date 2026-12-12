@@ -61,9 +61,9 @@ function pf35_generate(case,directory,rng)
     (;n,k,strategy,horizon,G,V,expected)
 end
 
-function pf35_prepare(fixture,case,directory)
-    G = Float64.(fixture.G)
-    V = Float64.(fixture.V)
+function pf35_prepare(fixture,case,directory;scalar_type=Float64)
+    G = scalar_type.(fixture.G)
+    V = scalar_type.(fixture.V)
     ga = algebra(G)
     contractions = fixture.strategy=="precontracted" ? n05_contractions(G,V) : nothing
     (;fixture,G,V,ga,contractions)
@@ -71,7 +71,7 @@ end
 
 function pf35_execute(state)
     strategy = state.fixture.strategy
-    values = Vector{Float64}(undef,state.fixture.horizon)
+    values = Vector{eltype(state.V)}(undef,state.fixture.horizon)
     for t in eachindex(values)
         values[t] = strategy=="pfaffian" ? n05_scalar(state.G,state.V) :
             strategy=="precontracted" ? n05_pfaffian!(copy(state.contractions)) :
@@ -100,3 +100,32 @@ register_adapter!(BenchmarkAdapter(name="garamon_pfaffian_scalar",
         "output"=>"scalar only; no full multivector equivalence implied",
         "chain"=>"even vector chain", "gpu_kernel"=>false,
         "generation_includes_oracle"=>true));replace=true)
+
+function pf35_followup_generate(case,directory,rng)
+    n,k=case["dimension"],case["chain_length"]
+    G=zeros(Int64,n,n)
+    for i in 1:n
+        G[i,i]=isodd(i) ? 1 : -1
+    end
+    directions=round.(Int,range(1,n;length=4))
+    V=zeros(Int64,n,k)
+    for j in 1:k
+        used=case["corpus"]=="overlapping" ? directions :
+            directions[mod(j-1,2)*2 .+ (1:2)]
+        V[used,j]=rand(rng,(-2,-1,1,2),length(used))
+    end
+    (;n,k,G,V,expected=pf35_exterior_oracle(G,V),
+      horizon=case["horizon"],strategy=case["scenario"])
+end
+
+register_adapter!(BenchmarkAdapter(
+    name="garamon_pfaffian_followup",
+    generate=pf35_followup_generate,
+    prepare=(fixture,case,directory)->pf35_prepare(fixture,case,directory;scalar_type=Rational{BigInt}),
+    execute=pf35_execute,
+    baseline_execute=state->pf35_execute(merge(state,
+        (fixture=merge(state.fixture,(strategy="full",)),))),
+    baseline_name="Garamon.jl direct vector chain in exact rational arithmetic",
+    oracle=pf35_oracle,
+    contract="owned exact scalar projections of an even ordered vector chain");
+    replace=true)

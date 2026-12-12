@@ -1522,6 +1522,46 @@ workload. Comparing a combination with its constituent variants on the
 same inputs reveals where the changes reinforce or offset one another.}
 \techniqueplot{K4}{Factorial comparison of dense storage, workspace reuse, factored reflections and Givens rotations}
 
+\techniqueguide{K5}{Figure~\ref{fig:technique-K5}: testing the bivector combinations on new inputs}
+{This follow-up repeats all sixteen combinations from Figure~\ref{fig:technique-K4}
+in Euclidean dimensions 4, 8, 10 and 12, for batches of 1 or 16 requests
+and three new input seeds. The broad corpus allows coefficients on every
+direction. In the localized corpus, both input factors and reflection
+normals occupy at most three directions, and a rotation can introduce a
+fourth. The \textbf{D}, \textbf{W}, \textbf{R} and \textbf{G} switches enable
+dense storage, a reusable workspace, factored reflections and Givens
+rotations. Every variant returns the same exact bivector coefficients as
+the sparse direct reference. Compare a combination with its immediate
+subsets on the same seed, dimension, corpus and batch size to see what the
+extra switch contributes.}
+\techniqueplot{K5}{Bivector combinations across dimensions and input supports}
+
+\techniqueguide{K6}{Figure~\ref{fig:technique-K6}: deciding when to compute the full product}
+{The requested output is 1, 4 or 16 coefficients of a geometric product
+or a vector--bivector left contraction. The same signed diagonal metric
+and requested masks apply to every route within a case. Direct sparse
+evaluation and extraction provide the reference. The alternatives are
+direct dense evaluation, a prepared product plan, sparse workspace reuse,
+dense operands with workspace reuse, and targeted XOR queries. The grid
+uses dimensions 6, 8, 12, 16, 65 and 129, two input support budgets, two
+batch sizes and three seeds. Dense routes run through dimension 12.
+A workspace plan is prepared outside warm timing and reused for a batch
+with fixed supports. The targeted route answers each coefficient
+separately.}
+\techniqueplot{K6}{Selected coefficients versus full evaluation and workspace reuse}
+
+\techniqueguide{U1}{Figure~\ref{fig:technique-U1}: testing the Pfaffian on less regular chains}
+{This follow-up varies the ordered vector chain used in
+Figure~\ref{fig:technique-35}. Each vector has integer coordinates on four
+shared directions or on one of two alternating disjoint pairs. The
+scalar result is computed in exact rational arithmetic with either
+fresh or precomputed contractions, against a direct geometric-product
+chain in the same arithmetic. Cases vary ambient dimension, chain
+length, the number of repeated requests and the input seed. The active
+directions stay bounded, so the dimension sweep measures the effect of
+ambient dimension on these sparse chains.}
+\techniqueplot{U1}{Pfaffian scalar chains with overlapping and disjoint supports}
+
 \section{Reproducible experimental program}
 \subsection{Qualification before timing}
 Each route receives a minimal oracle preflight for supported

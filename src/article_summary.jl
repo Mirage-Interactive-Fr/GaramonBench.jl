@@ -125,6 +125,7 @@ function _article_visible_measurements(directory,figure_roots,processed_root;
         write(joinpath(directory,stem*"_caption.tex"),
             _technique_caption_text(report.rows,report.parameters,report.total;id))
         entry=id in ("E3","C3","K4") ? _article_extension_entry(technique,report) :
+            id in ("K5","K6","U1") ? (;id,group=:extension,cases=length(report.rows),planned=report.total) :
             _article_performance_entry(technique,report.rows,report.total)
         push!(entries,entry)
     end
@@ -258,6 +259,15 @@ function _article_summary_tex(io,entries,total,panels)
     end
     _article_summary_highlights(io,panels)
     _article_extension_highlights(io,entries)
+    for (id,title) in (("K5","Bivector combinations on new supports"),
+                       ("K6","Selected-output product crossover"),
+                       ("U1","Pfaffian chains on new inputs"))
+        index=findfirst(entry->entry.id==id,entries)
+        isnothing(index) && continue
+        entry=entries[index]
+        println(io,raw"\par\smallskip\noindent\textbf{",title,raw".} Figure~\ref{fig:technique-",
+            id,"} has ",entry.cases,"/",entry.planned,raw" qualified cases.\par")
+    end
     cpp_entries=filter(entry->get(entry,:cpp_cases,0)>0,entries)
     if !isempty(cpp_entries)
         ids=join([raw"\ref{fig:technique-"*entry.id*"}" for entry in cpp_entries],", ")

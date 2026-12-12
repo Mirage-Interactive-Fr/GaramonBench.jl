@@ -33,12 +33,11 @@ include("resource_failures.jl")
     @test !occursin("\\addplot",content)
     @test !occursin("exploratory_",content)
     registry=TOML.parsefile(joinpath(pkgdir(GaramonBench),"config","techniques.toml"))
-    expected=Set(vcat(getindex.(registry["technique"],"id"),
-        getindex.(registry["combination"],"id"),getindex.(registry["comparison"],"id")))
+    expected=Set(getindex.(GaramonBench._registered_benchmark_entries(registry),"id"))
     figure_ids=[match.captures[1] for match in
         eachmatch(r"\\techniqueplot\{([^}]+)\}",content)]
-    @test length(figure_ids)==51
-    @test length(unique(figure_ids))==51
+    @test length(figure_ids)==54
+    @test length(unique(figure_ids))==54
     @test Set(figure_ids)==expected
     referenced_ids=Set(match.captures[1] for match in
         eachmatch(r"\\ref\{fig:technique-([^}]+)\}",content))
