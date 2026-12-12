@@ -20,7 +20,7 @@ export BenchmarkAdapter, register_adapter!, load_config, expand_cases, case_id,
        technique_profile_request, run_technique_profiles,
        compatibility_matrix, ensure_cpp_source, cpp_source_root, cpp_source_revision,
        cpp_toolchain, cpp_toolchain_environment,
-       external_ga_candidates, ensure_external_ga_source, bench,
+       external_ga_candidates, ensure_external_ga_source, run_external_ga_preflight, bench,
        cleanup_bench_data, technique_launch_plan, run_technique_campaign
 
 include("cpp_install.jl")
@@ -54,8 +54,6 @@ function __init__()
         else
             cpp_source_revision(root)
         end
-    else
-        ensure_cpp_source()
     end
 end
 

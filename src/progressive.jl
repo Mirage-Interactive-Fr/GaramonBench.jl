@@ -278,6 +278,12 @@ function run_progressive_technique_campaign(output;gpu=:auto,show_progress=true)
     destination=_prepare_bench_output(output)
     _resume_lock(destination) do
         _progressive_refresh(destination)
+        try
+            println("External-library preflight: ",run_external_ga_preflight(destination))
+        catch exception
+            exception isa InterruptException && rethrow()
+            @warn "External-library preflight could not write a report; continuing" reason=failure_message(exception)
+        end
         julia=joinpath(Sys.BINDIR,Base.julia_exename())
         unavailable=Set{String}()
         for project in unique(g.project for g in groups)

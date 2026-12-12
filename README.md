@@ -47,7 +47,17 @@ thread protocols are selected automatically.
 ```sh
 julia scripts/bench.jl --allow-source-changes
 julia scripts/bench.jl --preflight --ids=17 --gpu=off
+julia scripts/bench.jl --external-preflight
 ```
+
+The external preflight resolves and verifies every pinned external source
+with Julia's artifact manager. It builds and checks one Float32 EGA3 product
+for each scheduled native adapter (Garamon C++, GAL, Versor, Klein).
+GATL, gafro and Grassmann.jl are source-only entries, so their preflight
+checks artifact installation. No benchmark samples are collected. The
+progressive launcher runs this check after its initial PDF refresh and
+continues if a library fails. See `preflight/external-ga.toml` and the per-library
+logs for separate installation and adapter statuses.
 
 Use `--output=PATH` to select an archive and repeat the same options to resume.
 `--help` lists the options. The default measurement command assumes the

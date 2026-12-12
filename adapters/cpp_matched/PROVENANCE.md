@@ -20,9 +20,10 @@ here, rather than assumed to exist in an upstream `benchmark/` directory.
 
 Upstream generator: https://github.com/vincentnozick/garamon.git, revision
 `6267161e35be57873fa553f266ef04f2ba32d2e5`. `GaramonBench/Artifacts.toml`
-pins its source archive by SHA256 and installed Git tree hash. `__init__` loads
-it once through Pkg.Artifacts; subsequent loads are local. `GARAMON_CPP_ROOT`
-can select an existing checkout at the same revision. CMake, Clang, Ninja and
+pins its source archive by SHA256 and installed Git tree hash. The external
+preflight or the first native call loads it through Pkg.Artifacts.
+`GARAMON_CPP_ROOT` can select an existing checkout at the same revision in
+explicit non-progressive runs. CMake, Clang, Ninja and
 Eigen are versioned JLL dependencies. Templates and generator source are
 fingerprinted and snapshotted for each run; compiled output is temporary.
 
