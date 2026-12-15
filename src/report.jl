@@ -1023,6 +1023,7 @@ function refresh_technique_article(output;ids=String[],
         figure_root=_article_plotsdir("garamonbench","techniques","qualified"),
         paper_root=_article_papersdir("garamonbench","techniques","qualified"),
         publish_canonical::Bool=true,exclude_ids=String[],progressive=false)
+    exclude_ids=union(_PARKED_TECHNIQUES,exclude_ids)
     root=dirname(@__DIR__)
     rows=technique_smoke_plan(;benchmark_root=root)
     requested=Set(ids)
@@ -1267,6 +1268,7 @@ end
 function _compile_bench_article(tex_source,plot_dir,paper_dir;
     publish_canonical::Bool=true,processed_root=_article_processed_techniques(),
     summary_report_paths=nothing,exclude_ids=String[],cold_root=nothing)
+    exclude_ids=union(_PARKED_TECHNIQUES,exclude_ids)
     compiler=Sys.which("latexmk")
     isnothing(compiler) && error("latexmk is required to compile the article after benchmarking")
     tex_source=abspath(tex_source)
@@ -1285,13 +1287,13 @@ function _compile_bench_article(tex_source,plot_dir,paper_dir;
                 println(io,raw"\expandafter\def\csname parkedarticleplot",id,raw"\endcsname{}")
             end
         end
-        isnothing(cold_root) || _write_cold_article_summary(auxiliary,cold_root)
+        isnothing(cold_root) || _write_cold_article_summary(auxiliary,cold_root;exclude_ids)
         preflight=_article_plotsdir("garamonbench","techniques","preflight")
         qualified=_article_plotsdir("garamonbench","techniques","qualified")
         figure_roots=(plot_dir,qualified,preflight,dirname(tex_source))
         if occursin(raw"\InputIfFileExists{article_performance_summary.tex}",read(staged_source,String))
             _stage_article_performance_summary(auxiliary,figure_roots,processed_root;
-                report_paths=summary_report_paths)
+                report_paths=summary_report_paths,exclude_ids)
         end
         texinputs=join((auxiliary,figure_roots...),':')*":"
         command=Cmd(`$compiler -pdf -silent -interaction=nonstopmode -halt-on-error -auxdir=$auxiliary -outdir=$isolated_output $staged_source`;

@@ -1,4 +1,7 @@
-const _PARKED_TECHNIQUES = ["04","07","10","11","12","13","20","26"]
+const _PARKED_TECHNIQUES = [
+    "03","04","07","10","11","12","13","15","18","20","22","23","24","26",
+    "28","30","31","32","33","34","36","37","39","40","41",
+]
 const _REFINEMENT_DIMENSIONS = Dict(
     "05"=>[2,3,4,6,8,10,12,16,24,32,48,64,65,96,128,129],
     "06"=>[2,3,4,6,8,10,12,16,24,32,48,64,65,96,128,129],
@@ -10,7 +13,7 @@ const _REFINEMENT_DIMENSIONS = Dict(
     "38"=>[2,3,4,6,8,10,12,16,24,32,48,64,65,96,128,129],
     "K5"=>[16,24,32], "K6"=>[2,3,4,5,6,7,8,9,10,11,12,16,24,32,48,63,64,65,66,96,127,128,129,130,131],
     "E3"=>[3], "29"=>[2,3,4,5,6,7,8,12,16,24,32,63,64,65,66,96,127,128])
-const _COLD_PRIORITY = Set(["01","05","06","08","09","14","15","16","17","19",
+const _COLD_PRIORITY = Set(["01","05","06","08","09","14","16","17","19",
     "21","35","38","C3","E3"])
 
 _refinement_directory(output,id,n) =
@@ -298,10 +301,11 @@ function _cold_matched_warm(root,id,case)
     nothing
 end
 
-function _write_cold_article_summary(directory,root)
+function _write_cold_article_summary(directory,root;exclude_ids=_PARKED_TECHNIQUES)
     isdir(root) || return
     records=[TOML.parsefile(joinpath(path,file)) for (path,_,files) in walkdir(root)
         for file in files if endswith(file,".toml")]
+    filter!(record->record["technique"] ∉ exclude_ids,records)
     isempty(records) && return
     order=sort!(records;by=r->(r["case"]["dimension"],r["technique"],case_id(r["case"])))
     open(joinpath(directory,"article_cold_summary.tex"),"w") do io

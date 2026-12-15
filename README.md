@@ -86,21 +86,22 @@ technique 38's validated measurements. The launch report records
 `excluded_ids = ["38"]`. Omit `--exclude-ids` on a later launch to include it
 again. Several IDs can be listed with commas.
 
-### First benchmark triage
+### Benchmark triage
 
-The December 12 article contains qualified warm timings for 39 of 51 slots.
+The December 15 review uses all qualified results in the supplied report.
 Keep dense storage (01), reusable workspaces (09), and factored bivector
 reflections (17) for the workloads on which they were measured. Keep the
 exact grade filter (05) and XOR queries (06) as specialized candidates.
 The benchmark controls (02, C3 and E3) remain available for calibration and
 library comparisons.
 
-Park targeted recursion (04), the three-way join (07), the four cache
-policies (10--13), weighted ZDDs (20), and the current analytic selector
-(26) for this selection round. The catalogue (15) is deferred to a study
-of cold execution. The approximate route (25) requires its own accuracy
-criterion. Keep the other candidates open when there are measured gains
-in some cases or qualifying timings are still pending.
+Keep a measured route with an unfavorable median only when the report
+identifies repeatable gains over a recognizable workload range. The
+materialized trie (21) qualifies in dimensions six and seven. The
+precompilation catalogue (15) is parked with the other rejected routes.
+Controls, pending routes and approximate-output results have separate
+criteria. The parked IDs in `src/progressive.jl` are excluded from
+progressive scheduling and PDF publication. Their archives are retained.
 
 The continuation script runs the three new follow-ups and resumes the Garamon
 C++ and external library comparisons against the existing archive. Each

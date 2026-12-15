@@ -87,10 +87,10 @@ function _article_extension_entry(technique,report)
 end
 
 function _article_visible_measurements(directory,figure_roots,processed_root;
-        report_paths=nothing)
+        report_paths=nothing,exclude_ids=String[])
     root=dirname(@__DIR__)
     registry=TOML.parsefile(joinpath(root,"config","techniques.toml"))
-    techniques=_registered_benchmark_entries(registry)
+    techniques=filter(t->t["id"] ∉ exclude_ids,_registered_benchmark_entries(registry))
     entries=NamedTuple[]
     for technique in techniques
         id=technique["id"]
@@ -348,8 +348,9 @@ Technique & Measured & $R<1$ & $R\le 0.90$ & Median & Observed range and dimensi
 end
 
 function _stage_article_performance_summary(directory,figure_roots,processed_root;
-        report_paths=nothing)
-    entries,total=_article_visible_measurements(directory,figure_roots,processed_root;report_paths)
+        report_paths=nothing,exclude_ids=String[])
+    entries,total=_article_visible_measurements(directory,figure_roots,processed_root;
+        report_paths,exclude_ids)
     panels=_article_summary_panels(entries)
     if !isempty(panels)
         @eval import CairoMakie

@@ -23,21 +23,23 @@
 % The same technique explanation is visible beside the figure and in its caption.
 \newcommand{\techniqueanchor}[1]{\phantomsection\label{explain:technique-#1}}
 \newcommand{\techniqueguide}[3]{%
+\ifcsname parkedarticleplot#1\endcsname\else
 \expandafter\gdef\csname techniqueexplain#1\endcsname{#3}%
 \par\medskip\noindent\techniqueanchor{#1}%
-\textbf{#2.}\enspace #3\par}
+\textbf{#2.}\enspace #3\par\fi}
 \newcommand{\techniquebacklink}[1]{%
 \hyperref[explain:technique-#1]{Explanation on p.~\pageref*{explain:technique-#1}}%
 \ifcsname techniquehasexample#1\endcsname
 \space and \hyperref[example:technique-#1]{worked example on p.~\pageref*{example:technique-#1}}%
 \fi.}
 \newcommand{\techniqueworked}[3]{%
+\ifcsname parkedarticleplot#1\endcsname\else
 \expandafter\gdef\csname techniquehasexample#1\endcsname{}%
 \par\smallskip\noindent\begin{minipage}{\linewidth}%
 \phantomsection\label{example:technique-#1}%
 \textbf{Worked example.}\enspace #2\par
 \noindent\textbf{When to use it.}\enspace #3%
-\end{minipage}\par}
+\end{minipage}\par\fi}
 \newcommand{\techniqueifpending}[3]{%
 \ifcsname verifiedarticleplot#1\endcsname #3%
 \else\IfFileExists{plot_technique_#1_pending.tex}{#2}{#3}\fi}
