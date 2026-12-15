@@ -1031,7 +1031,7 @@ function refresh_technique_article(output;ids=String[],
         error("unknown technique ID")
     selected=isempty(requested) ? rows : filter(row->row["id"] in requested,rows)
     filter!(row->row["id"] ∉ exclude_ids,selected)
-    recovery=_article_recovery_index(output,processed_root,root)
+    reports=Dict{String,Vector{String}}()
     refreshed=NamedTuple[]
     pending_measurements=NamedTuple[]
     for row in selected
@@ -1055,40 +1055,18 @@ function refresh_technique_article(output;ids=String[],
             push!(refreshed,(;id=row["id"],result...))
         end
     end
-    updated=Set(result.id for result in refreshed)
-    # Figures can outlive the campaign that generated them. LaTeX must never
-    # silently include such a file without regenerating its plot and caption.
-    for row in rows
-        row["id"] in exclude_ids && continue
-        row["id"] in updated && continue
-        result=try
-            _refresh_retained_technique_figure(row,processed_root,figure_root;
-                report_paths=get(recovery.reports,row["id"],String[]),
-                archive_paths=get(recovery.archives,row["id"],String[]),
-                searched_roots=recovery.roots)
-        catch exception
-            exception isa InterruptException && rethrow()
-            (progressive || exception isa MissingTechniqueMeasurements) || rethrow()
-            removed=_mark_technique_measurements_pending(row,figure_root)
-            reason=exception isa MissingTechniqueMeasurements ? exception.reason : failure_message(exception)
-            push!(pending_measurements,(;id=row["id"],reason))
-            @warn "Timing measurements are required; legacy curves are not used" id=row["id"] removed reason
-            continue
-        end
-        isnothing(result) || push!(refreshed,(;id=row["id"],result...))
+    for result in refreshed
+        reports[result.id]=[joinpath(dirname(result.summary_csv),"provenance.toml")]
+    end
+    for row in selected
+        id=row["id"]
+        haskey(reports,id) && continue
+        push!(pending_measurements,(;id,reason="No verified measurement in the selected campaign archive"))
     end
     source=joinpath(root,"papers","Garamon_research_article_2026-09-27_en.tex")
-    for result in refreshed
-        path=joinpath(dirname(result.summary_csv),"provenance.toml")
-        if progressive
-            recovery.reports[result.id]=[path]
-        else
-            push!(get!(recovery.reports,result.id,String[]),path)
-        end
-    end
-    foreach(id->delete!(recovery.reports,id),exclude_ids)
     pdf=_compile_bench_article(source,figure_root,paper_root;
-        publish_canonical,processed_root,summary_report_paths=recovery.reports,exclude_ids,
+        publish_canonical,processed_root,summary_report_paths=reports,exclude_ids,
+        pending_ids=[r["id"] for r in rows if !haskey(reports,r["id"]) && r["id"] ∉ exclude_ids],
         cold_root=progressive ? joinpath(output,"cold") : nothing)
     (;article_pdf=pdf,figures=refreshed,pending_measurements)
 end
@@ -1267,7 +1245,7 @@ end
 
 function _compile_bench_article(tex_source,plot_dir,paper_dir;
     publish_canonical::Bool=true,processed_root=_article_processed_techniques(),
-    summary_report_paths=nothing,exclude_ids=String[],cold_root=nothing)
+    summary_report_paths=nothing,exclude_ids=String[],cold_root=nothing,pending_ids=String[])
     exclude_ids=union(_PARKED_TECHNIQUES,exclude_ids)
     compiler=Sys.which("latexmk")
     isnothing(compiler) && error("latexmk is required to compile the article after benchmarking")
@@ -1286,6 +1264,10 @@ function _compile_bench_article(tex_source,plot_dir,paper_dir;
             for id in exclude_ids
                 println(io,raw"\expandafter\def\csname parkedarticleplot",id,raw"\endcsname{}")
             end
+        end
+        for id in pending_ids
+            write(joinpath(auxiliary,"plot_technique_"*id*"_pending.tex"),
+                "No verified timing from the selected campaign archive.")
         end
         isnothing(cold_root) || _write_cold_article_summary(auxiliary,cold_root;exclude_ids)
         preflight=_article_plotsdir("garamonbench","techniques","preflight")
